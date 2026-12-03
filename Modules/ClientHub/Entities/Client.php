@@ -31,4 +31,9 @@ class Client extends Authenticatable
     {
         return $this->hasMany(ClientNotification::class, 'client_id');
     }
+
+    public function pushTokens()
+    {
+        return $this->hasMany(ClientPushToken::class, 'client_id');
+    }
 }

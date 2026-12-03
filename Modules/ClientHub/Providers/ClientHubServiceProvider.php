@@ -4,6 +4,8 @@ namespace Modules\ClientHub\Providers;
 
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Database\Eloquent\Factory;
+use Modules\ClientHub\Services\Push\ApnsPushClient;
+use Modules\ClientHub\Services\Push\IosPushTransport;
 
 class ClientHubServiceProvider extends ServiceProvider
 {
@@ -38,6 +40,7 @@ class ClientHubServiceProvider extends ServiceProvider
     public function register()
     {
         $this->app->register(RouteServiceProvider::class);
+        $this->app->bind(IosPushTransport::class, ApnsPushClient::class);
     }
 
     /**

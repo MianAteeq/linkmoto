@@ -51,4 +51,15 @@ return [
         'proxy'         => env('DVSA_PROXY', null),
     ],
 
+    'apns' => [
+        'enabled'             => filter_var(env('APNS_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'key_id'              => env('APNS_KEY_ID'),
+        'team_id'             => env('APNS_TEAM_ID'),
+        'bundle_id'           => env('APNS_BUNDLE_ID', 'com.motonos.hub'),
+        'private_key'         => env('APNS_PRIVATE_KEY'),
+        'private_key_path'    => env('APNS_PRIVATE_KEY_PATH'),
+        'default_environment' => env('APNS_DEFAULT_ENVIRONMENT', 'production'),
+        'timeout'             => (int) env('APNS_TIMEOUT', 10),
+    ],
+
 ];

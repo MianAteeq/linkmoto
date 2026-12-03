@@ -11,6 +11,13 @@ class BookingTransaction extends Model
     use HasFactory;
 
     protected $guarded = [];
+
+    protected static function booted(): void
+    {
+        static::created(function (BookingTransaction $transaction) {
+            \Modules\ClientHub\Services\ClientNotificationService::notifyForPayment($transaction);
+        });
+    }
     
 
     /**

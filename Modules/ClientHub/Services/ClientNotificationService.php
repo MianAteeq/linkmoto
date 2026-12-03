@@ -2,8 +2,11 @@
 
 namespace Modules\ClientHub\Services;
 
+use Illuminate\Support\Facades\DB;
 use Modules\ClientHub\Entities\ClientNotification;
+use Modules\ClientHub\Jobs\SendClientIosPushNotificationJob;
 use Modules\Vender\Entities\Booking;
+use Modules\Vender\Entities\BookingTransaction;
 use Modules\Vender\Entities\Invoice;
 use Modules\Vender\Entities\Quotation;
 
@@ -132,7 +135,7 @@ class ClientNotificationService
                 $mapping['params'] = ['bookingId' => (string) $booking->id];
             }
 
-            ClientNotification::create([
+            $notification = self::createAndDispatchPush([
                 'client_id' => $clientId,
                 'title' => $mapping['title'],
                 'message' => $mapping['message'],
@@ -175,7 +178,7 @@ class ClientNotificationService
             $statusWord = ucwords(strtolower(str_replace('_', ' ', $rawStatus))) ?: 'Updated';
             $isBlue = in_array($rawStatus, ['APPROVED', 'ACCEPTED', 'SENT', 'PENDING'], true);
 
-            ClientNotification::create([
+            self::createAndDispatchPush([
                 'client_id' => $clientId,
                 'title' => 'Quote update',
                 'message' => "{$providerName} has changed your quote status to {$statusWord}.",
@@ -233,7 +236,7 @@ class ClientNotificationService
                 ? "{$providerName} has created invoice {$invoiceNo} ({$statusWord})."
                 : "{$providerName} has changed your invoice status to {$statusWord}.";
 
-            ClientNotification::create([
+            self::createAndDispatchPush([
                 'client_id' => $clientId,
                 'title' => $title,
                 'message' => $message,
@@ -251,5 +254,82 @@ class ClientNotificationService
         } catch (\Throwable $e) {
             \Log::warning('Failed to create invoice ClientNotification: ' . $e->getMessage());
         }
+    }
+
+    public static function notifyForPayment(BookingTransaction $transaction): void
+    {
+        try {
+            $rawStatus = strtoupper(trim((string) ($transaction->status ?? $transaction->payment_status ?? 'PAID')));
+            if (in_array($rawStatus, ['FAILED', 'PENDING', 'CANCELLED', 'CANCELED', 'VOID'], true)) {
+                return;
+            }
+
+            $transaction->loadMissing([
+                'invoice.contact',
+                'invoice.booking.contact_detail',
+                'invoice.booking.trading_name.trading_name',
+                'invoice.booking.vender.profile',
+            ]);
+
+            $invoice = $transaction->invoice;
+            if (!$invoice) {
+                return;
+            }
+
+            $clientId = $invoice->contact?->hub_id ?? $invoice->booking?->contact_detail?->hub_id;
+            if (empty($clientId)) {
+                return;
+            }
+
+            $providerName = $invoice->booking?->trading_name?->trading_name?->name
+                ?: ($invoice->booking?->vender?->profile?->company_name
+                    ?: ($invoice->booking?->vender?->name ?: 'Service Provider'));
+            $truId = $invoice->booking?->vender?->profile?->tru_id ?: null;
+            $invoiceNo = $invoice->invoice_no ?: ('INV-' . $invoice->id);
+
+            self::createAndDispatchPush([
+                'client_id' => $clientId,
+                'title' => 'Payment confirmed',
+                'message' => "{$providerName} has confirmed your payment for invoice {$invoiceNo}.",
+                'type' => 'payment_update',
+                'status_word' => 'Paid',
+                'status_color' => '#111827',
+                'related_entity_id' => (string) $transaction->id,
+                'related_entity_type' => 'payment',
+                'provider_name' => $providerName,
+                'tru_id' => $truId,
+                'action_label' => 'View',
+                'action_route' => 'ViewPayment',
+                'action_params' => [
+                    'paymentId' => (string) $transaction->id,
+                    'invoiceId' => (string) $invoice->id,
+                ],
+            ]);
+        } catch (\Throwable $e) {
+            \Log::warning('Failed to create payment ClientNotification: ' . $e->getMessage());
+        }
+    }
+
+    private static function createAndDispatchPush(array $attributes): ?ClientNotification
+    {
+        $duplicate = ClientNotification::where('client_id', $attributes['client_id'])
+            ->where('type', $attributes['type'])
+            ->where('related_entity_type', $attributes['related_entity_type'])
+            ->where('related_entity_id', $attributes['related_entity_id'])
+            ->where('status_word', $attributes['status_word'])
+            ->where('created_at', '>=', now()->subSeconds(30))
+            ->exists();
+
+        if ($duplicate) {
+            return null;
+        }
+
+        $notification = ClientNotification::create($attributes);
+        $notificationId = $notification->id;
+        DB::afterCommit(function () use ($notificationId) {
+            SendClientIosPushNotificationJob::dispatch($notificationId);
+        });
+
+        return $notification;
     }
 }

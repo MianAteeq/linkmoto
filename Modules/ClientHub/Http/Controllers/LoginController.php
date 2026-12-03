@@ -85,6 +85,7 @@ class LoginController extends Controller
                 if (method_exists($client, 'tokens')) {
                     $client->tokens()->delete();
                 }
+                \Modules\ClientHub\Entities\ClientPushToken::where('client_id', $client->id)->delete();
                 $client->delete();
             }
 
@@ -476,6 +477,7 @@ class LoginController extends Controller
                 if (method_exists($client, 'tokens')) {
                     $client->tokens()->delete();
                 }
+                \Modules\ClientHub\Entities\ClientPushToken::where('client_id', $client->id)->delete();
                 $client->delete();
             }
 

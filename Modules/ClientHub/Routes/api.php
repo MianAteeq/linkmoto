@@ -14,6 +14,7 @@ use Modules\ClientHub\Http\Controllers\ProviderDiscoveryController;
 use Modules\ClientHub\Http\Controllers\VehicleController;
 use Modules\ClientHub\Http\Controllers\VehicleDocumentController;
 use Modules\ClientHub\Http\Controllers\NotificationController;
+use Modules\ClientHub\Http\Controllers\PushTokenController;
 use Modules\Vender\Http\Controllers\QueueController;
 
 /*
@@ -174,6 +175,13 @@ Route::group(['middleware' => ['cors']], function () {
             Route::match(['delete', 'post'], 'notifications/{id}', [NotificationController::class, 'destroy']);
             Route::post('notifications/{id}/delete', [NotificationController::class, 'destroy']);
             Route::post('notifications', [NotificationController::class, 'store']);
+
+            /************  iOS Push Tokens & Logout  ***************/
+            Route::post('push-tokens', [PushTokenController::class, 'register']);
+            Route::match(['put', 'patch', 'post'], 'push-tokens/refresh', [PushTokenController::class, 'refresh']);
+            Route::delete('push-tokens', [PushTokenController::class, 'unregister']);
+            Route::post('push-tokens/unregister', [PushTokenController::class, 'unregister']);
+            Route::post('logout', [PushTokenController::class, 'logout']);
 
 
         });
