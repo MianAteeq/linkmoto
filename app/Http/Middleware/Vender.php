@@ -104,7 +104,10 @@ class Vender
   
 
         if ($user->application_status === 'ACCEPTED' || $user->v_profile?->application_status === 'ACCEPTED') {
-            if (!$request->routeIs('vender.index')) {
+            if (
+                !$request->routeIs('vender.index') &&
+                !$request->routeIs('vender.package.*')
+            ) {
                 return redirect()->route('vender.index');
             }
             return $next($request);
