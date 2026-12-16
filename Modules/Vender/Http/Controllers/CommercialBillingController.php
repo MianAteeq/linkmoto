@@ -146,7 +146,14 @@ class CommercialBillingController extends Controller
         $business = $request->user();
         abort_unless($billing->approvedOwner($business), 403);
         $subscription = $this->subscription($business->id);
-        abort_unless($subscription, 404);
+        if (!$subscription) {
+            if (\Modules\Vender\Entities\PackageSubscription::where('vender_id', $business->id)->exists()) {
+                return redirect()->route('vender.package.index');
+            }
+
+            return redirect()->route('vender.commercial.billing')
+                ->withErrors(['plan_id' => 'No active commercial subscription found to change plans.']);
+        }
         $currentPlan = SubscriptionPlan::with('products.features')->findOrFail($subscription->plan_id);
         $plans = $review ? collect() : SubscriptionPlan::where(fn ($query) => $query->whereKey($currentPlan->id)
             ->orWhere(fn ($published) => $published->where('public', true)->where('active', true)))
