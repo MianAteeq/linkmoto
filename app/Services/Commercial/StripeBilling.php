@@ -78,7 +78,9 @@ class StripeBilling
             $this->requireCheckout(!(clone $records)->whereNotNull('stripe_subscription_id')->exists(),
                 'Resolve the existing Stripe subscription or invoice before starting another.');
             $this->requireCheckout($this->hasAcceptedTerms($owner), 'The Business must accept the current billing terms.');
-            $plan = $this->selectedPlan($owner);
+            $plan = $planId !== null
+                ? SubscriptionPlan::where('active', true)->where('public', true)->with(['products.features', 'prices'])->find($planId)
+                : $this->selectedPlan($owner);
             $trialMonths = (int) $plan->free_period_months;
             $this->requireCheckout(!$trialMonths || !(clone $records)->whereNotNull('trial_started_at')->exists(),
                 'This Business has already used its free trial.');
@@ -305,21 +307,25 @@ class StripeBilling
             ->latest('effective_from')->first();
     }
 
-    public function checkout(User $business): string
+    public function checkout(User $business, ?int $planId = null): string
     {
         abort_unless(str_starts_with((string) config('commercial_billing.webhook_secret'), 'whsec_'),
             503, 'Subscription confirmation is not configured.');
         $stripe = $this->client();
-        $pending = DB::transaction(function () use ($business, $stripe) {
+        $pending = DB::transaction(function () use ($business, $stripe, $planId) {
             $owner = User::query()->lockForUpdate()->findOrFail($business->id);
             abort_unless($this->approvedOwner($owner), 403);
-            $this->requireCheckout(!$owner->profile?->requested_commercial_plan_id,
-                'Motonos activates commercial applications after approval. Check your billing status.');
+            if ($planId === null) {
+                $this->requireCheckout(!$owner->profile?->requested_commercial_plan_id,
+                    'Motonos activates commercial applications after approval. Check your billing status.');
+            }
             $subscriptions = BusinessSubscription::where('business_id', $owner->id)->where('product_area', 'motonos');
             $this->requireCheckout(!(clone $subscriptions)->whereIn('access_status', ['active', 'trialing', 'suspended'])->exists(),
                 'This Business already has a subscription.');
-            $this->requireCheckout(!PackageSubscription::where('vender_id', $owner->id)->where('is_active', 1)->exists(),
-                'Contact Motonos to review your existing subscription before activating a new one.');
+            if ($planId === null) {
+                $this->requireCheckout(!PackageSubscription::where('vender_id', $owner->id)->where('is_active', 1)->exists(),
+                    'Contact Motonos to review your existing subscription before activating a new one.');
+            }
             $previous = (clone $subscriptions)->where('access_status', 'pending_activation')->latest('id')->first();
             if ($previous) {
                 if ($previous->stripe_checkout_id) {
@@ -334,7 +340,9 @@ class StripeBilling
                 }
                 $previous->update(['access_status' => 'expired']);
             }
-            $plan = $this->selectedPlan($owner);
+            $plan = $planId !== null
+                ? SubscriptionPlan::where('active', true)->where('public', true)->with(['products.features', 'prices'])->find($planId)
+                : $this->selectedPlan($owner);
             $this->requireCheckout((bool) $plan, 'Select an available subscription plan first.');
             $price = $this->eligiblePrice($plan);
             $this->requireCheckout($price && $price->stripe_price_id, 'The selected plan is not ready for Stripe Checkout.');

@@ -97,11 +97,12 @@
         </div>
     @endif
     @error('plan_id')<div class="alert alert-danger mt-2" role="alert">{{ $message }}</div>@enderror
+    @error('checkout')<div class="alert alert-danger mt-2" role="alert">{{ $message }}</div>@enderror
     @if (session('plan_card_saved'))
         <div class="alert alert-success mt-2" role="status">Card saved. Review and confirm your plan change when ready.</div>
     @endif
     @if (!$subscription)
-        <div class="alert alert-info mt-2" role="status">You do not have an active commercial subscription yet. Visit <a href="{{ route('vender.commercial.billing') }}">Billing</a> to activate your commercial plan.</div>
+        <div class="alert alert-info mt-2" role="status">Choose a commercial plan below to switch and complete your payment setup via Stripe.</div>
     @elseif (!$canChange)
         <div class="alert alert-info mt-2" role="status">A plan change is unavailable while a switch, cancellation, or billing issue is pending. Check Billing for details.</div>
     @endif
@@ -151,7 +152,13 @@
                     @endif
                 </div>
                 <div class="switch-action">
-                    @if ($canChange && $price?->stripe_price_id && (!$isCurrent || $canStartPaid))
+                    @if (!$subscription && $price?->stripe_price_id)
+                        <form method="POST" action="{{ route('vender.commercial.checkout') }}">
+                            @csrf
+                            <input type="hidden" name="plan_id" value="{{ $plan->id }}">
+                            <button class="btn btn-block switch-btn switch-btn-primary" type="submit">Select plan</button>
+                        </form>
+                    @elseif ($canChange && $price?->stripe_price_id && (!$isCurrent || $canStartPaid))
                         <form method="POST" action="{{ route('vender.commercial.change-plan') }}">
                             @csrf
                             <input type="hidden" name="plan_id" value="{{ $plan->id }}">

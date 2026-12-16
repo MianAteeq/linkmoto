@@ -410,7 +410,9 @@ class CommercialBillingController extends Controller
 
     public function checkout(Request $request, StripeBilling $billing)
     {
-        return redirect()->away($billing->checkout($request->user()));
+        $planId = $request->filled('plan_id') ? $request->integer('plan_id') : null;
+
+        return redirect()->away($billing->checkout($request->user(), $planId));
     }
 
     public function portal(Request $request, StripeBilling $billing)
