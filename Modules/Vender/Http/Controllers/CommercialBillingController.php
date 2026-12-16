@@ -147,12 +147,20 @@ class CommercialBillingController extends Controller
         abort_unless($billing->approvedOwner($business), 403);
         $subscription = $this->subscription($business->id);
         if (!$subscription) {
-            if (\Modules\Vender\Entities\PackageSubscription::where('vender_id', $business->id)->exists()) {
-                return redirect()->route('vender.package.index');
-            }
+            $currentPlan = $billing->selectedPlan($business);
+            $plans = SubscriptionPlan::where('public', true)->where('active', true)
+                ->with(['products.features'])->orderBy('display_order')->orderBy('id')->get();
+            $prices = $plans->mapWithKeys(fn ($plan) => [$plan->id => $billing->eligiblePrice($plan)]);
+            $quote = null;
+            $card = null;
+            $cardLookupFailed = false;
+            $canChange = false;
+            $canManageCard = (bool) config('commercial_billing.portal_configuration');
+            $canEmbedCard = false;
 
-            return redirect()->route('vender.commercial.billing')
-                ->withErrors(['plan_id' => 'No active commercial subscription found to change plans.']);
+            return view('frontend::register-portal.commercial-plans', compact(
+                'subscription', 'currentPlan', 'plans', 'prices', 'quote', 'card', 'cardLookupFailed', 'canChange', 'canManageCard', 'canEmbedCard', 'review'
+            ));
         }
         $currentPlan = SubscriptionPlan::with('products.features')->findOrFail($subscription->plan_id);
         $plans = $review ? collect() : SubscriptionPlan::where(fn ($query) => $query->whereKey($currentPlan->id)

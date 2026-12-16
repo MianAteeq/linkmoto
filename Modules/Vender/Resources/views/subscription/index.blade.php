@@ -223,10 +223,8 @@
             <div class="subscription-list">
                 <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 2px solid #000; padding: 12px 16px; gap: 10px; flex-wrap: wrap;">
                     <h3 style="border-bottom: 0; padding: 0; margin: 0;">Subscriptions</h3>
-                    @if ($canManageCommercialBilling && $commercialSubscriptions->isNotEmpty())
+                    @if ($canManageCommercialBilling && ($commercialSubscriptions->isNotEmpty() || $subscriptions->isNotEmpty()))
                         <a href="{{ route('vender.commercial.plans') }}" class="btn btn-dark round btn-sm">Change plan</a>
-                    @elseif ($subscriptions->isNotEmpty())
-                        <a href="{{ route('vender.package.index') }}" class="btn btn-dark round btn-sm">Change plan</a>
                     @endif
                 </div>
                 <div class="subscription-body">
@@ -322,7 +320,9 @@
                                             <a href="{{ route('vender.subscription.detail', $account['id']) }}">
                                                 <i class="ft-eye" style="color: #ff6600;"></i>
                                             </a>
-                                            <a href="{{ route('vender.package.index') }}" style="color: #ff6600; font-weight: 600; margin-left: 8px;">Change plan</a>
+                                            @if ($canManageCommercialBilling)
+                                                <a href="{{ route('vender.commercial.plans') }}" style="color: #ff6600; font-weight: 600; margin-left: 8px;">Change plan</a>
+                                            @endif
                                         </td>
                                     </tr>
                                 @endforeach

@@ -86,10 +86,10 @@
 @endphp
 <div class="plan-switch">
     <a class="btn btn-outline-secondary switch-btn switch-back" href="{{ route($review ? 'vender.commercial.plans' : 'vender.commercial.billing') }}">{{ $review ? 'Back to plans' : 'Back to Billing' }}</a>
-    @if ((int) session('plan_change_completed') === $subscription->plan_id)
+    @if ($subscription && (int) session('plan_change_completed') === $subscription->plan_id)
         <div class="alert alert-success mt-2" role="status">
             <strong>Subscription updated successfully.</strong>
-            {{ $currentPlan->name }} · {{ $money($subscription->base_price_snapshot) }} / month ·
+            {{ $currentPlan?->name }} · {{ $money($subscription->base_price_snapshot) }} / month ·
             Payment: {{ \Illuminate\Support\Str::headline($subscription->payment_status) }}
             @if ($subscription->current_period_end)
                 · Next billing date: {{ \Illuminate\Support\Carbon::parse($subscription->current_period_end)->format('d M Y') }}
@@ -100,14 +100,16 @@
     @if (session('plan_card_saved'))
         <div class="alert alert-success mt-2" role="status">Card saved. Review and confirm your plan change when ready.</div>
     @endif
-    @if (!$canChange)
+    @if (!$subscription)
+        <div class="alert alert-info mt-2" role="status">You do not have an active commercial subscription yet. Visit <a href="{{ route('vender.commercial.billing') }}">Billing</a> to activate your commercial plan.</div>
+    @elseif (!$canChange)
         <div class="alert alert-info mt-2" role="status">A plan change is unavailable while a switch, cancellation, or billing issue is pending. Check Billing for details.</div>
     @endif
     @unless ($review)
     <div class="switch-grid">
         @foreach ($plans as $plan)
             @php
-                $isCurrent = $plan->id === $currentPlan->id;
+                $isCurrent = $subscription && $currentPlan && $plan->id === $currentPlan->id;
                 $isSelected = $quote && (int) $quote['plan_id'] === $plan->id;
                 $price = $prices[$plan->id];
                 $canStartPaid = $isCurrent && $subscription->stripe_status === 'trialing' && (int) $plan->free_period_months === 0;
