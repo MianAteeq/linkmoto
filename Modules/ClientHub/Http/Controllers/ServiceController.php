@@ -20,7 +20,7 @@ class ServiceController extends Controller
     try {
         $userId = $request->user() ? $request->user()->id : null;
 
-        // Query approved trading units by vendor (one approved unit per approved vendor, no duplicates)
+        // Query all active/approved trading units belonging to approved vendors
         $query = TradingUnit::query()
             ->whereIn('status', ['ACTIVE', 'Active', 'active', 'APPROVED', 'approved'])
             ->whereHas('vender', function ($vq) {
@@ -28,13 +28,6 @@ class ServiceController extends Controller
                     $subQ->whereIn('status', ['ACTIVE', 'ACCEPTED', 'active', 'accepted', 'APPROVED', 'approved'])
                          ->orWhereIn('application_status', ['ACCEPTED', 'approved', 'APPROVED']);
                 });
-            })
-            ->whereIn('id', function ($sub) {
-                $sub->selectRaw('MAX(id)')
-                    ->from('trading_units')
-                    ->whereIn('status', ['ACTIVE', 'Active', 'active', 'APPROVED', 'approved'])
-                    ->whereNotNull('vender_id')
-                    ->groupBy('vender_id');
             })
             // Commented out marketplace filter so all approved vendors show up:
             // ->whereHas('hub_setting', function ($q) {

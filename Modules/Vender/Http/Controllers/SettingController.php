@@ -5,6 +5,7 @@ namespace Modules\Vender\Http\Controllers;
 use File;
 use Carbon\Carbon;
 use App\Models\User;
+use App\Models\Commercial\SubscriptionPlan;
 use Stripe\StripeClient;
 use Illuminate\Http\Request;
 use Laravel\Cashier\Cashier;
@@ -60,6 +61,13 @@ class SettingController extends Controller
             $user->profile = User::find($user['vender_id'])['profile'];
         }
 
+        if ((int) $user->vender_id === 0 && $user->profile?->requested_commercial_plan_id
+            && !$user->profile->commercial_card_verified_at && (float) $user->profile->step >= 9
+            && !in_array($user->application_status, ['ACCEPTED', 'IN_REVIEW', 'DECLINE'], true)
+            && (int) $user->profile->edit_step === 0) {
+            return redirect()->route('vender.commercial.card.show');
+        }
+
         // return $user['profile']['step'];
 
         if ($user['profile']['step'] == 0) {
@@ -78,7 +86,46 @@ class SettingController extends Controller
         }
         if ($user['profile']['step'] == 3 || $user['profile']['edit_step'] == 3) {
 
-            $packages = Packages::where('status', 0)->orderBy('id', 'desc')->take(1)->get();
+            $now = now();
+            $commercialPlans = SubscriptionPlan::query()->where('active', true)->where('public', true)
+                ->with([
+                    'products' => fn ($query) => $query->where('commercial_products.active', true)
+                        ->with(['features' => fn ($features) => $features->where('commercial_features.active', true)]),
+                    'prices' => fn ($query) => $query->where('status', 'active')->where('phase', 'beta')
+                        ->where('effective_from', '<=', $now)
+                        ->where(fn ($dates) => $dates->whereNull('effective_until')->orWhere('effective_until', '>', $now))
+                        ->orderByDesc('effective_from'),
+                ])->orderBy('display_order')->orderBy('id')->get();
+
+            // Founding 50 context so businesses can see the programme status while choosing a plan.
+            $founding50 = null;
+            if (\Illuminate\Support\Facades\Schema::hasTable('discount_programmes')) {
+                $founding50Programme = DB::table('discount_programmes')
+                    ->where('code', \App\Services\Commercial\Founding50EligibilityService::CODE)->first();
+                if ($founding50Programme) {
+                    $founding50 = [
+                        'programme' => $founding50Programme,
+                        'policy' => DB::table('discount_programme_versions')
+                            ->where('programme_id', $founding50Programme->id)->latest('version')->first(),
+                        'membership' => DB::table('business_discounts')
+                            ->where('programme_id', $founding50Programme->id)->where('business_id', $user['id'])->first(),
+                    ];
+                }
+            }
+
+            // Authoritative standard (post-beta) prices so cards can label beta vs standard pricing and
+            // quote the Founding 50 discount strictly from the standard recurring base price.
+            $standardPrices = collect();
+            if ($founding50) {
+                $standardPrices = \App\Models\Commercial\PlanPrice::query()
+                    ->where('status', 'active')->where('phase', 'standard')
+                    ->whereIn('price_type', ['base', 'additional_trade_unit'])
+                    ->whereIn('plan_id', $commercialPlans->pluck('id'))
+                    ->where('effective_from', '<=', $now)
+                    ->where(fn ($dates) => $dates->whereNull('effective_until')->orWhere('effective_until', '>', $now))
+                    ->orderByDesc('effective_from')->get()
+                    ->groupBy('plan_id')->map(fn ($rows) => $rows->keyBy('price_type'));
+            }
             return view('frontend::register-portal.subscription', get_defined_vars());
             // return view('frontend::register-portal.trading_name', get_defined_vars());
         }
@@ -135,6 +182,25 @@ class SettingController extends Controller
         if ($user['profile']['step'] == 9.2 ||  $user['profile']['edit_step'] == 9.2) {
 
             $packages = Packages::where('status', 0)->get();
+            $billingTerms = $user->profile?->requested_commercial_plan_id
+                ? app(\App\Services\Commercial\StripeBilling::class)->agreementTerms($user) : null;
+
+            // Founding 50 context so the agreement states the amount the Business will actually be charged.
+            // The accepted terms record keeps the undiscounted list price as its authorization ceiling.
+            $founding50 = null;
+            if ($billingTerms && \Illuminate\Support\Facades\Schema::hasTable('discount_programmes')) {
+                $founding50Programme = DB::table('discount_programmes')
+                    ->where('code', \App\Services\Commercial\Founding50EligibilityService::CODE)->first();
+                if ($founding50Programme) {
+                    $founding50RateBps = app(\App\Services\Commercial\Founding50EligibilityService::class)
+                        ->rateBps((int) $user->id, (int) $billingTerms['plan_id']);
+                    $founding50 = [
+                        'programme' => $founding50Programme,
+                        'rate_bps' => $founding50RateBps,
+                        'quoted' => $founding50RateBps > 0,
+                    ];
+                }
+            }
 
             return view('frontend::register-portal.sub_term', get_defined_vars());
             // return view('frontend::register-portal.bank_info', get_defined_vars());
@@ -391,6 +457,9 @@ class SettingController extends Controller
     }
     public function termConditionUpdate(Request $request)
     {
+        $profile = $request->user()->profile;
+        abort_if($profile?->requested_commercial_plan_id && !$profile->commercial_card_verified_at,
+            403, 'Verify your card before completing the agreements.');
         // return $request;
         if ($request['requestType'] == 'term') {
             $user = auth()->user();
@@ -415,6 +484,20 @@ class SettingController extends Controller
             }
         } else if ($request['requestType'] == 'sub_term') {
             $user = auth()->user();
+            if ($profile?->requested_commercial_plan_id) {
+                abort_unless((int) $user->vender_id === 0 && ((float) $profile->step === 9.2 || (float) $profile->edit_step === 9.2), 403);
+                $request->validate(['is_sub' => 'accepted', 'billing_terms_hash' => 'required|string']);
+                $terms = app(\App\Services\Commercial\StripeBilling::class)->agreementTerms($user);
+                if (empty($terms['terms_document_hash'])) {
+                    return back()->with('error', 'Subscription terms are unavailable. Contact Motonos before continuing.');
+                }
+                if (!$terms || !hash_equals(hash('sha256', json_encode($terms)), $request->input('billing_terms_hash'))) {
+                    return back()->with('error', 'The plan terms changed. Review the current price before accepting.');
+                }
+                \Illuminate\Support\Facades\DB::table('commercial_billing_agreements')->insert([
+                    'business_id' => $user->id, 'terms' => json_encode($terms), 'accepted_at' => now(),
+                ]);
+            }
             if ($request['is_save_later'] == 0) {
 
                 $step = 11;
@@ -523,6 +606,18 @@ class SettingController extends Controller
     {
 
         $user = auth()->user();
+        abort_if($user->profile?->requested_commercial_plan_id
+            && ((int) $user->vender_id !== 0 || in_array($user->application_status, ['ACCEPTED', 'IN_REVIEW'], true)),
+            409, 'This application has already been submitted.');
+        abort_if($user->profile?->requested_commercial_plan_id &&
+            (!$user->profile->commercial_card_verified_at || (float) $user->profile->step !== 11.0
+                || !$user->profile->is_term || !$user->profile->is_sub || !$user->profile->is_privacy_policy),
+            403, 'Verify your card and complete the agreements before submitting.');
+        if ($user->profile?->requested_commercial_plan_id
+            && !app(\App\Services\Commercial\StripeBilling::class)->hasAcceptedTerms($user)) {
+            $user->profile->forceFill(['step' => 9.2, 'is_sub' => 0])->save();
+            return redirect()->route('vender.profiles')->with('error', 'Review and accept the current billing terms before submitting.');
+        }
         User::find($user['id'])->update([
             'application_status' => 'IN_REVIEW'
         ]);
@@ -614,6 +709,7 @@ $request->validate([
             'edit_step' => 0,
             'is_business_info' => 1
         ]);
+        app(\App\Services\Commercial\Founding50AllocationService::class)->afterVerification((int) $user['id']);
 
         if ($request['is_save_later'] == 1) {
             auth()->guard('web')->logout();
@@ -727,6 +823,7 @@ $request->validate([
             DB::commit();
         } catch (\Exception $e) {
             DB::rollBack();
+            report($e);
 
             return back()->withErrors([
                 'error' => 'Failed to save data. Please try again.'
@@ -955,6 +1052,36 @@ $request->validate([
             'status' => true
         ]);
     }
+    public function requestCommercialPlan(Request $request)
+    {
+        $user = $request->user();
+        abort_unless($user && (int) $user->vender_id === 0, 403);
+        $profile = $user->profile()->firstOrFail();
+        abort_unless((int) $profile->step === 3 || (int) $profile->edit_step === 3, 403);
+
+        $data = $request->validate([
+            'commercial_plan_id' => ['required', 'integer', Rule::exists('commercial_subscription_plans', 'id')
+                ->where('active', true)->where('public', true)],
+            'is_save_later' => 'nullable|boolean',
+        ]);
+        if ((int) $profile->requested_commercial_plan_id !== (int) $data['commercial_plan_id']) {
+            $profile->commercial_setup_intent_id = null;
+            $profile->commercial_card_verified_at = null;
+            $profile->commercial_payment_method_id = null;
+        }
+        $profile->requested_commercial_plan_id = $data['commercial_plan_id'];
+        $profile->save();
+
+        if (!empty($data['is_save_later'])) {
+            Auth::guard('web')->logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+            return redirect('login')->with('message', 'Plan preference saved.');
+        }
+
+        return redirect()->route('vender.commercial.card.show');
+    }
+
     public function vendorProfilePlanSelect(Request $request)
     {
 

@@ -7,6 +7,9 @@
             <li class=" navigation-header" style="font-family: 'Poppins';color: black;"><span>Contents</span><i
                     class="la la-ellipsis-h" data-toggle="tooltip" data-placement="right" data-original-title="Apps"></i>
             </li>
+            @if (config('commercial_billing.enabled') && (int) auth()->user()->vender_id === 0 && auth()->user()->application_status === 'ACCEPTED')
+                <li class="nav-item"><a href="{{ route('vender.commercial.billing') }}">Billing and subscription</a></li>
+            @endif
             <li class=" nav-item @if (auth()->user()->profile['step'] == 0) active @endif"><a
                     href="{{ route('vender.profile.back', 1) }}">
                     @if (auth()->user()->profile['step'] == 0)
@@ -84,10 +87,18 @@
                     @endif
                     <span class="menu-title" data-i18n="ToDo">
                         Subscription</span>
-                    @if (auth()->user()->profile['is_subscription'] == 1)
-                        <i class="ft-check" style="color: #18a718;"></i>
+                    @php
+                        $subscriptionProfile = auth()->user()->profile;
+                        $subscriptionStepComplete = $subscriptionProfile->requested_commercial_plan_id
+                            ? (bool) $subscriptionProfile->commercial_card_verified_at
+                            : (bool) $subscriptionProfile->is_subscription;
+                    @endphp
+                    @if ($subscriptionStepComplete)
+                        <i class="ft-check" style="color: #18a718;" aria-hidden="true"></i>
+                        <span class="sr-only">Complete</span>
                     @else
-                        <i class="ft-x" style="color: red;"></i>
+                        <i class="ft-x" style="color: red;" aria-hidden="true"></i>
+                        <span class="sr-only">Incomplete</span>
                     @endif
                 </a>
             </li>

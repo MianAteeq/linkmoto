@@ -65,6 +65,10 @@
             </tr>
         </table>
 
+        @if (config('commercial_billing.enabled') && $user->application_status === 'ACCEPTED' && $user->profile?->requested_commercial_plan_id)
+            <p>Check your subscription status in <a href="{{ route('vender.commercial.billing') }}">Billing and subscription</a>.</p>
+        @endif
+
         <!-- NEXT STEPS BOX -->
         <table width="100%" border="0" cellspacing="0" cellpadding="0"
                style="background-color: #f8f8f8; border-left: 4px solid #f26522; border-radius: 6px; margin-bottom: 30px;">

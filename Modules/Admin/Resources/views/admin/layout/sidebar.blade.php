@@ -73,24 +73,43 @@
             </li> --}}
             @if(
                 auth()->user()->can('Subscriptions') ||
-                auth()->user()->can('Invoices') ||
-                auth()->user()->can('Payments')
+                auth()->user()->can('Finance Overview') ||
+                auth()->user()->can('Commercial Invoices') ||
+                auth()->user()->can('Payments') ||
+                auth()->user()->can('Statements') ||
+                auth()->user()->can('Adjustment Request') ||
+                auth()->user()->can('Adjustment Approve') ||
+                auth()->user()->can('Credit Notes') ||
+                auth()->user()->can('Debit Notes') ||
+                auth()->user()->can('Refunds') ||
+                auth()->user()->can('VAT Configuration') ||
+                auth()->user()->can('Reconciliation')
             )
             <li class=" navigation-header has-sub open" style="padding-top: 1px;padding-left: 47px;"><span>Billing</span>
                 <ul class="menu-content" style="padding-top: 6px ">
-                    
-                     @if(auth()->user()->can('Subscriptions')) 
-
-                    <li class="{{str_contains(request()->route()->uri, 'admin/subscribers') ==true ? 'active' : '' }} nav-item"><a href="{{route('admin.subscribers')}}"><i class="la la-home d-none"></i><span class="menu-title" data-i18n="Subscriptions">Subscriptions</span></a></li>
+                    @if(auth()->user()->can('Subscriptions'))
+                    <li class="{{ str_contains(request()->route()->uri, 'admin/subscribers') == true ? 'active' : '' }} nav-item"><a href="{{ route('admin.subscribers') }}"><i class="la la-home d-none"></i><span class="menu-title" data-i18n="Subscriptions">Subscriptions</span></a></li>
                     @endif
-                     @if(auth()->user()->can('Invoices')) 
-                    <li class="{{str_contains(request()->route()->uri, 'admin/invoice') ==true ? 'active' : '' }} nav-item"><a href="{{route('admin.invoice')}}"><i class="la la-home d-none"></i><span class="menu-title" data-i18n="Invoices">Invoices</span></a></li>
+                    @if(auth()->user()->can('Finance Overview'))
+                    <li class="{{ str_contains(request()->route()->uri, 'admin/finance/overview') == true ? 'active' : '' }} nav-item"><a href="{{ route('admin.finance.overview') }}"><i class="la la-home d-none"></i><span class="menu-title" data-i18n="Billing overview">Billing overview</span></a></li>
                     @endif
-                     @if(auth()->user()->can('Payments')) 
-                    <li class="{{str_contains(request()->route()->uri, 'admin/payment') ==true ? 'active' : '' }} nav-item"><a href="{{route('admin.payments')}}"><i class="la la-home d-none"></i><span class="menu-title" data-i18n="Payments">Payments</span></a></li>
+                    @if(auth()->user()->can('Commercial Invoices'))
+                    <li class="{{ str_contains(request()->route()->uri, 'admin/finance/invoices') == true ? 'active' : '' }} nav-item"><a href="{{ route('admin.finance.invoices.index') }}"><i class="la la-home d-none"></i><span class="menu-title" data-i18n="Finance invoices">Invoices (VAT)</span></a></li>
                     @endif
-
-
+                    @if(auth()->user()->can('Payments'))
+                    <li class="{{ str_contains(request()->route()->uri, 'admin/finance/payments') == true ? 'active' : '' }} nav-item"><a href="{{ route('admin.finance.payments.index') }}"><i class="la la-home d-none"></i><span class="menu-title" data-i18n="Finance payments">Payments (VAT)</span></a></li>
+                    <li class="{{ str_contains(request()->route()->uri, 'admin/finance/hub-fees') == true ? 'active' : '' }} nav-item"><a href="{{ route('admin.finance.hub-fees.index') }}"><i class="la la-home d-none"></i><span class="menu-title" data-i18n="Hub fees">Hub fees &amp; settlements</span></a></li>
+                    @endif
+                    @if(auth()->user()->can('Statements'))
+                    <li class="{{ str_contains(request()->route()->uri, 'admin/finance/statements') == true ? 'active' : '' }} nav-item"><a href="{{ route('admin.finance.statements.index') }}"><i class="la la-home d-none"></i><span class="menu-title" data-i18n="Statements">Statements</span></a></li>
+                    @endif
+                    {{-- Hidden on admin panel: Adjustments and Reconciliation --}}
+                    @if(auth()->user()->can('VAT Configuration'))
+                    <li class="{{ str_contains(request()->route()->uri, 'admin/finance/vat') == true ? 'active' : '' }} nav-item"><a href="{{ route('admin.finance.vat-reports') }}"><i class="la la-home d-none"></i><span class="menu-title" data-i18n="VAT reports">VAT reports</span></a></li>
+                    @endif
+                    @if(auth()->user()->can('VAT Configuration'))
+                    <li class="{{ str_contains(request()->route()->uri, 'admin/finance/settings') == true ? 'active' : '' }} nav-item"><a href="{{ route('admin.finance.settings') }}"><i class="la la-home d-none"></i><span class="menu-title" data-i18n="Billing settings">Billing &amp; tax settings</span></a></li>
+                    @endif
                 </ul>
             </li>
             @endif
@@ -143,7 +162,9 @@
             )
             <li class=" navigation-header" style="padding-top: 1px;padding-left: 29px;"><span>Product settings</span></li>
              @if(auth()->user()->can('Plans')) 
-            <li class="{{str_contains(request()->route()->uri, 'admin/packages') ==true ? 'actives' : '' }} nav-item"><a href="{{route('admin.packages')}}"><i class="la la-home d-none"></i><span class="menu-title" data-i18n="Plan">Plan</span></a></li>
+            <li class="{{ (str_contains(request()->route()->uri, 'admin/packages') ==true && !str_contains(request()->route()->uri, 'admin/packages/founding-50') && !str_contains(request()->route()->uri, 'admin/packages/promotions')) ? 'actives' : '' }} nav-item"><a href="{{route('admin.packages')}}"><i class="la la-home d-none"></i><span class="menu-title" data-i18n="Plan">Plan</span></a></li>
+            <li class="{{str_contains(request()->route()->uri, 'admin/packages/founding-50') ==true ? 'actives' : '' }} nav-item"><a href="{{route('admin.founding50.show')}}"><i class="la la-home d-none"></i><span class="menu-title" data-i18n="Founding">Founding</span></a></li>
+            <li class="{{str_contains(request()->route()->uri, 'admin/packages/promotions') ==true ? 'actives' : '' }} nav-item"><a href="{{route('admin.promotions.index')}}"><i class="la la-home d-none"></i><span class="menu-title" data-i18n="Promotional discounts">Promotional discounts</span></a></li>
             @endif
              @if(auth()->user()->can('Products')) 
             <li class="{{str_contains(request()->route()->uri, 'admin/product') ==true ? 'actives' : '' }} nav-item"><a href="{{route('admin.products')}}"><i class="la la-home d-none"></i><span class="menu-title" data-i18n="Products">Products</span></a></li>

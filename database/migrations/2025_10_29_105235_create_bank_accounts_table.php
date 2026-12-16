@@ -22,6 +22,9 @@ return new class extends Migration
             $table->string('sort_code')->nullable();
             $table->string('account_number')->nullable();
             $table->longText('proof')->nullable();
+            $table->string('proof_name')->nullable();
+            $table->string('status')->nullable()->default('Pending');
+            $table->integer('is_payout')->default(0);
             $table->timestamps();
         });
     }

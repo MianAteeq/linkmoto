@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Http;
 use Modules\Vender\Entities\VenderInvoice;
 use Illuminate\Contracts\Support\Renderable;
 use Modules\Vender\Entities\PackageSubscription;
+use App\Models\Commercial\BusinessSubscription;
 
 class SubscriptionController extends Controller
 {
@@ -18,15 +19,35 @@ class SubscriptionController extends Controller
     public function index()
     {
 
-        $subscriptions=PackageSubscription::with('plan')->where('vender_id',auth()->user()->id)->get();
-        return view('vender::subscription.index',get_defined_vars());
+        $user = auth()->user();
+        $subscriptions = PackageSubscription::with('plan')->where('vender_id', $user->id)->get();
+        $commercialSubscriptions = collect();
+        $requestedPlan = null;
+        $cardVerified = false;
+        $canManageCommercialBilling = (int) $user->vender_id === 0 && $user->application_status === 'ACCEPTED';
+        if ((int) $user->vender_id === 0) {
+            $commercialSubscriptions = BusinessSubscription::with('plan.products')
+                ->where('business_id', $user->id)->where('product_area', 'motonos')->latest('id')->get();
+            $requestedPlan = $user->profile?->requestedCommercialPlan;
+            $cardVerified = (bool) $user->profile?->commercial_card_verified_at;
+            $requestedPlan?->load('products');
+        }
+        return view('vender::subscription.index', compact(
+            'subscriptions', 'commercialSubscriptions', 'requestedPlan', 'canManageCommercialBilling', 'cardVerified'
+        ));
     }
 
     public function invoice()
     {
+        $user = auth()->user();
+        $commercialInvoices = collect();
+        if ((int) $user->vender_id === 0) {
+            $commercialInvoices = $this->commercialInvoicesFor($user->id)
+                ->join('commercial_subscription_plans as plan', 'plan.id', '=', 'subscription.plan_id')
+                ->select('invoice.*', 'plan.name as plan_name')->latest('invoice.period_start')->get();
+        }
         $subscriptions=VenderInvoice::with('inv_plan')->where('vender_id',auth()->user()->id)->get();
 
-        $stripe = new \Stripe\StripeClient(env('STRIPE_SECRET'));
 
 
 
@@ -35,6 +56,77 @@ class SubscriptionController extends Controller
 
         return view('vender::subscription.invoice',get_defined_vars());
     }
+
+    public function commercialInvoiceDetail(int $id, \App\Services\Commercial\StripeBilling $billing)
+    {
+        $user = auth()->user();
+        abort_unless((int) $user->vender_id === 0, 404);
+
+        $invoice = $this->commercialInvoicesFor($user->id)->where('invoice.id', $id)->first();
+        abort_if(!$invoice, 404);
+
+        $scheduledCollection = \Illuminate\Support\Facades\Schema::hasTable('commercial_scheduled_collections')
+            ? \Illuminate\Support\Facades\DB::table('commercial_scheduled_collections')
+                ->where('business_subscription_id', $invoice->business_subscription_id)
+                ->where('stripe_invoice_id', $invoice->stripe_invoice_id)
+                ->first(['collect_at', 'status'])
+            : null;
+
+        $stripeInvoice = null;
+        $items = null;
+        try {
+            $stripe = $billing->client();
+            $stripeInvoice = $stripe->invoices->retrieve($invoice->stripe_invoice_id, [
+                'expand' => ['total_tax_amounts.tax_rate', 'default_payment_method'],
+            ]);
+            $lines = $stripe->invoices->allLines($invoice->stripe_invoice_id, ['limit' => 100]);
+            $items = iterator_to_array($lines->autoPagingIterator(), false);
+        } catch (\Stripe\Exception\ApiErrorException $exception) {
+            report($exception);
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+            if ($exception->getStatusCode() !== 503) {
+                throw $exception;
+            }
+        }
+
+        $priceIds = collect($items)->map(fn ($item) => $item->price?->id)->filter()->unique()->values();
+        $planIds = \App\Models\Commercial\PlanPrice::query()
+            ->whereIn('stripe_price_id', $priceIds)->distinct()->pluck('plan_id');
+        $invoicePlan = $planIds->count() === 1
+            ? \App\Models\Commercial\SubscriptionPlan::with('products')->find($planIds->first())
+            : null;
+
+        $forPdf = request()->routeIs('vender.commercial.invoice.pdf');
+        $data = compact('invoice', 'stripeInvoice', 'items', 'invoicePlan', 'forPdf', 'scheduledCollection');
+        if ($forPdf) {
+            if (!$stripeInvoice || $items === null) {
+                abort_unless($invoice->invoice_pdf, 503, 'Invoice PDF is temporarily unavailable.');
+
+                return redirect()->away($invoice->invoice_pdf);
+            }
+
+            $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('vender::subscription.commercial-invoice', $data)->setPaper('a4');
+            $pdf->render();
+            $canvas = $pdf->getDomPDF()->getCanvas();
+            $font = $pdf->getDomPDF()->getFontMetrics()->getFont('Helvetica');
+            $canvas->page_text(265, 816, 'Page {PAGE_NUM} of {PAGE_COUNT}', $font, 9, [0, 0, 0]);
+            $reference = preg_replace('/[^A-Za-z0-9_-]/', '-', $invoice->number ?: (string) $invoice->id);
+
+            return $pdf->download('Motonos-Invoice-' . $reference . '.pdf');
+        }
+
+        return view('vender::subscription.commercial-invoice', $data);
+    }
+
+    private function commercialInvoicesFor(int $userId): \Illuminate\Database\Query\Builder
+    {
+        return \Illuminate\Support\Facades\DB::table('commercial_subscription_invoices as invoice')
+            ->join('business_subscriptions as subscription', 'subscription.id', '=', 'invoice.business_subscription_id')
+            ->where('subscription.business_id', $userId)
+            ->where('subscription.product_area', 'motonos')
+            ->select('invoice.*');
+    }
+
     public function invoiceDetail($id)
     {
 

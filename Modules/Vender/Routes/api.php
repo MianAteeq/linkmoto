@@ -46,7 +46,7 @@ Route::group(['middleware' => ['cors']], function () {
         });
         // 'throttle:5,10'
 
-        Route::middleware(['auth:sanctum'])->group(function () {
+        Route::middleware(['auth:sanctum', \App\Http\Middleware\RequireCommercialActivation::class])->group(function () {
 
                 Route::get('/agreements', [AgreementController::class, 'index']);
 
@@ -213,6 +213,11 @@ Route::group(['middleware' => ['cors']], function () {
                 Route::post('get/single/invoice/pdf', [InvoiceController::class, 'fetchInvoicePdf']);
                 Route::post('get/single/payment/pdf', [InvoiceController::class, 'fetchPaymentPdf']);
                 Route::post('pay/invoice', [InvoiceController::class, 'payInvoice']);
+                Route::post('invoice/payment-link', [InvoiceController::class, 'createPaymentLink']);
+                Route::post('invoice/payment-link/verify', [InvoiceController::class, 'verifyPaymentLink']);
+                Route::post('invoice/terminal/connection-token', [InvoiceController::class, 'createTerminalConnectionToken']);
+                Route::post('invoice/terminal/payment-intent', [InvoiceController::class, 'createTerminalPaymentIntent']);
+                Route::post('invoice/terminal/confirm', [InvoiceController::class, 'confirmTerminalPayment']);
                 Route::post('void/invoice', [InvoiceController::class, 'voidInvoice']);
 
 

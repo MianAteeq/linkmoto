@@ -235,6 +235,10 @@ class RegistrationController extends Controller
     }
     public function registerActive($id)
     {
+        $user = User::with('profile')->findOrFail($id);
+        if ($user->profile?->requested_commercial_plan_id) {
+            return back()->with('error', 'Approve commercial applications from Application Review so billing can be verified.');
+        }
 
 
         User::find($id)->update([

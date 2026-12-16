@@ -2,6 +2,7 @@
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\CommercialStripeWebhookController;
 use Modules\ClientHub\Http\Controllers\VehicleController;
 use Modules\ClientHub\Http\Controllers\NotificationController;
 
@@ -19,6 +20,9 @@ use Modules\ClientHub\Http\Controllers\NotificationController;
 Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
     return $request->user();
 });
+
+Route::post('webhooks/stripe', CommercialStripeWebhookController::class)->name('commercial.stripe.webhook');
+Route::post('webhooks/stripe/connect', \App\Http\Controllers\CommercialConnectWebhookController::class)->name('commercial.connect.webhook');
 
 // Direct un-prefixed vehicle route aliases for client convenience
 Route::match(['get', 'post'], 'vehicle/lookup', [VehicleController::class, 'lookupVehicle']);

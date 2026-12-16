@@ -103,7 +103,7 @@ class Vender
     // dd($user->v_profile);
   
 
-        if ($user->application_status === 'ACCEPTED' || $user->v_profile->application_status === 'ACCEPTED') {
+        if ($user->application_status === 'ACCEPTED' || $user->v_profile?->application_status === 'ACCEPTED') {
             if (!$request->routeIs('vender.index')) {
                 return redirect()->route('vender.index');
             }

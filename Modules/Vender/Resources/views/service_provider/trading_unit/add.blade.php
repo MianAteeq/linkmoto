@@ -266,6 +266,18 @@
                 enctype="multipart/form-data">
                 @csrf
                 <div class="link-body" style="padding: 10px">
+                    @if (!empty($tradeUnitChargeWarning))
+                        <div class="alert alert-warning mb-2" role="alert" style="border: 1px solid #8a5a00; color: #5c3c00;">
+                            <strong>Additional Trade Unit Charges Apply:</strong>
+                            Only {{ $tradeUnitChargeWarning['included'] }} Trade Unit is included in your subscription package
+                            (you currently have {{ $tradeUnitChargeWarning['active'] }} active). Adding this Trade Unit
+                            @if (!empty($tradeUnitChargeWarning['unit_price_formatted']))
+                                will add <strong>{{ $tradeUnitChargeWarning['unit_price_formatted'] }}/month</strong> (+ applicable VAT), prorated for the remainder of your current billing period and billed on future renewals.
+                            @else
+                                will incur additional monthly Trade Unit charges (+ applicable VAT).
+                            @endif
+                        </div>
+                    @endif
 
                     <div class="form-group row">
                         <label class="col-lg-4 col-12 label-control" for="name">Trade unit name * (?)</label>

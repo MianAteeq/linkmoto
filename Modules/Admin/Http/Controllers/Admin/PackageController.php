@@ -3,6 +3,7 @@
 namespace Modules\Admin\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Commercial\SubscriptionPlan;
 use Illuminate\Http\Request;
 use Modules\Admin\Entities\Packages;
 use Modules\Admin\Entities\PackagesFeature;
@@ -21,9 +22,15 @@ class PackageController extends Controller
     }
     public function index()
     {
-        $packages = Packages::where('status', '!=', 1)->get();
+        $plans = SubscriptionPlan::query()
+            ->with(['products', 'prices' => fn ($query) => $query
+                ->where('status', 'active')
+                ->where('effective_from', '<=', now())
+                ->where(fn ($query) => $query->whereNull('effective_until')->orWhere('effective_until', '>', now()))
+                ->orderByDesc('effective_from')])
+            ->orderBy('display_order')->orderBy('id')->get();
 
-        return view('admin::admin.package.index', get_defined_vars());
+        return view('admin::admin.package.commercial', compact('plans'));
     }
 
     /******  Package Create View  *********/

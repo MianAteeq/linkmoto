@@ -466,15 +466,17 @@ class ServiceProviderHubSettingController extends Controller
 
     public function jobTypesSubmit(Request $request)
     {
-
+        $actor = $request->user();
+        $unit = TradingUnit::where('vender_id', $actor->vender_id ?: $actor->id)->findOrFail($request['id']);
 
         TradingUnitJobType::where('trading_id', $request['id'])->delete();
-        foreach ($request['job_type_id'] as $key => $job_type_id) {
+        foreach ($request->input('job_type_id', []) as $job_type_id) {
             TradingUnitJobType::create([
                 'trading_id' => $request['id'],
                 'job_type_id' => $job_type_id
             ]);
         }
+        app(\App\Services\Commercial\Founding50AllocationService::class)->afterVerification((int) $unit->vender_id);
 
         return  redirect()->route('vender.service.provider.trading.unit.app.setting', $request['id']);
     }
@@ -601,6 +603,8 @@ class ServiceProviderHubSettingController extends Controller
 
     public function onlineStatusSubmit(Request $request)
     {
+        $actor = $request->user();
+        $unit = TradingUnit::where('vender_id', $actor->vender_id ?: $actor->id)->findOrFail($request['id']);
 
         $hub_setting = TradingUnitHubProfile::where('trading_id', $request['id'])->first();
 
@@ -628,6 +632,7 @@ class ServiceProviderHubSettingController extends Controller
 
 
 
+        app(\App\Services\Commercial\Founding50AllocationService::class)->afterVerification((int) $unit->vender_id);
         return  redirect()->route('vender.service.provider.trading.unit.app.setting', $request['id']);
     }
 }

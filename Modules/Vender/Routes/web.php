@@ -25,6 +25,9 @@ use Modules\Vender\Http\Controllers\ServiceProviderGroupController;
 use Modules\Vender\Http\Controllers\ServiceProviderHubSettingController;
 use Modules\Vender\Http\Controllers\WorkStreamController;
 
+Route::get('payment-link/complete', [InvoiceController::class, 'completePaymentLink'])->name('vender.invoice.payment-link.complete');
+Route::get('payment-link/cancel', [InvoiceController::class, 'cancelPaymentLink'])->name('vender.invoice.payment-link.cancel');
+
 /*
 |--------------------------------------------------------------------------
 | Web Routes
@@ -40,7 +43,7 @@ use Modules\Vender\Http\Controllers\WorkStreamController;
 
 
 
-Route::name('vender.')->middleware('auth:web')->group(function () {
+Route::name('vender.')->middleware(['auth:web', \App\Http\Middleware\RequireCommercialActivation::class])->group(function () {
 
     Route::get('vender', [VenderController::class, 'index'])->name('index');
     Route::get('vender/agreements', [VenderController::class, 'agreements'])->name('agreements');
@@ -287,6 +290,40 @@ Route::name('vender.')->middleware('auth:web')->group(function () {
 
 
     Route::get('vender/profile', [SettingController::class, 'vendorProfile'])->name('profiles');
+    Route::get('vender/billing', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'show'])->name('commercial.billing');
+    Route::post('vender/billing/promotion', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'redeemPromotion'])
+        ->middleware('throttle:6,1')->name('commercial.billing.promotion');
+    Route::post('vender/billing/test-renewal', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'createTestRenewal'])
+        ->middleware('throttle:6,1')->name('commercial.billing.test-renewal');
+    Route::post('vender/billing/collection-day', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'saveCollectionDay'])
+        ->name('commercial.billing.collection-day');
+    Route::get('vender/billing/payment-setup', [\Modules\Vender\Http\Controllers\CommercialConnectController::class, 'show'])->name('commercial.connect.show');
+    Route::post('vender/billing/payment-setup/onboard', [\Modules\Vender\Http\Controllers\CommercialConnectController::class, 'onboard'])->name('commercial.connect.onboard');
+    Route::post('vender/billing/payment-setup/refresh', [\Modules\Vender\Http\Controllers\CommercialConnectController::class, 'refresh'])->name('commercial.connect.refresh');
+    Route::get('vender/profile/card-verification', [\Modules\Vender\Http\Controllers\CommercialCardController::class, 'show'])->name('commercial.card.show');
+    Route::post('vender/profile/card-verification', [\Modules\Vender\Http\Controllers\CommercialCardController::class, 'start'])->name('commercial.card.start');
+    Route::get('vender/profile/card-verification/return', [\Modules\Vender\Http\Controllers\CommercialCardController::class, 'complete'])->name('commercial.card.complete');
+    Route::post('vender/billing/checkout', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'checkout'])->name('commercial.checkout');
+    Route::post('vender/billing/portal', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'portal'])->name('commercial.portal');
+    Route::post('vender/billing/cancel', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'cancel'])->name('commercial.cancel');
+    Route::post('vender/billing/change-plan', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'requestPlanChange'])->name('commercial.change-plan');
+    Route::get('vender/billing/plans', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'plans'])->name('commercial.plans');
+    Route::get('vender/billing/plans/review', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'plans'])->name('commercial.plans.review');
+    Route::post('vender/billing/plans/card', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'startPlanCard'])->name('commercial.plans.card');
+    Route::get('vender/billing/plans/card/return', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'finishPlanCard'])->name('commercial.plans.card.return');
+    Route::post('vender/billing/change-plan/confirm', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'confirmPlanChange'])->name('commercial.change-plan.confirm');
+
+    // Phase 7 business-side documents. Reads only: there is deliberately no route here that can approve, issue, void
+    // or refund anything, because the approver must never be the party affected by the decision.
+    Route::get('vender/billing/statement', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'statement'])->name('commercial.statement.index');
+    Route::get('vender/billing/statement/pdf', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'statementPdf'])->name('commercial.statement.pdf');
+    Route::get('vender/billing/statement/csv', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'statementCsv'])->name('commercial.statement.csv');
+    Route::get('vender/billing/receipts/{payment}', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'receipt'])->whereNumber('payment')->name('commercial.invoice.receipt');
+    Route::get('vender/billing/credit-notes', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'creditNotes'])->name('commercial.credit-notes');
+    Route::get('vender/billing/debit-notes', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'debitNotes'])->name('commercial.debit-notes');
+    Route::get('vender/billing/refunds', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'refunds'])->name('commercial.refunds');
+    Route::get('vender/billing/documents/{type}/{document}', [\Modules\Vender\Http\Controllers\CommercialBillingController::class, 'document'])
+        ->whereIn('type', ['invoice', 'credit_note', 'debit_note', 'refund'])->whereNumber('document')->name('commercial.documents.show');
     Route::post('vender/profile/start', [SettingController::class, 'vendorProfileStart'])->name('profile.start');
     Route::get('vender/profile/back/{id}', [SettingController::class, 'vendorProfileBack'])->name('profile.back');
     Route::get('vender/profile/step/{id}', [SettingController::class, 'vendorProfileStep'])->name('profile.step');
@@ -299,6 +336,7 @@ Route::name('vender.')->middleware('auth:web')->group(function () {
     Route::post('vender/profile/bank/account', [SettingController::class, 'vendorProfileBankAccount'])->name('profile.bank.account');
 
     Route::post('vender/profile/select/plan', [SettingController::class, 'vendorProfilePlanSelect'])->name('profile.plan.select');
+    Route::post('vender/profile/request-commercial-plan', [SettingController::class, 'requestCommercialPlan'])->name('profile.commercial-plan.request');
     Route::get('vender/profile/payment/intent', [SettingController::class, 'paymentIntent'])->name('profile.payment.intent');
     Route::get('vender/profile/term/condition', [SettingController::class, 'termCondition'])->name('profile.term');
     Route::get('vender/profile/save/bank/turbo', [SettingController::class, 'saveBankForTurbo'])->name('profile.save.bank.turbo');
@@ -328,6 +366,10 @@ Route::name('vender.')->middleware('auth:web')->group(function () {
     Route::get('vender/subscription', [SubscriptionController::class, 'index'])->name('subscription.index');
     Route::get('vender/subscription/detail/{id}', [SubscriptionController::class, 'subscriptionDetail'])->name('subscription.detail');
     Route::get('vender/invoice', [SubscriptionController::class, 'invoice'])->name('invoice.index');
+    Route::get('vender/billing/invoices/{id}', [SubscriptionController::class, 'commercialInvoiceDetail'])
+        ->whereNumber('id')->name('commercial.invoice.show');
+    Route::get('vender/billing/invoices/{id}/pdf', [SubscriptionController::class, 'commercialInvoiceDetail'])
+        ->whereNumber('id')->name('commercial.invoice.pdf');
     Route::get('vender/invoice/detail/{id}', [SubscriptionController::class, 'invoiceDetail'])->name('invoice.detail');
     Route::get('vender/invoice/pay/{id}', [SubscriptionController::class, 'invoicePay'])->name('invoice.pay');
 });

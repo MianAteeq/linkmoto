@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Modules\Admin\Entities\CarMaker;
 use Modules\Admin\Entities\CarModel;
 use Modules\Admin\Entities\EngineSize;
@@ -17,7 +18,7 @@ use Modules\ClientHub\Entities\VehicleDocument;
 
 class Vehicle extends Model
 {
-    use HasFactory;
+    use HasFactory, SoftDeletes;
 
     protected $guarded = [];
 

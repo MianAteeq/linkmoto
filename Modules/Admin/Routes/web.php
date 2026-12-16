@@ -25,6 +25,20 @@ use Modules\Admin\Http\Controllers\RegistrationController;
 use Modules\Admin\Http\Controllers\AccreditationController;
 use Modules\Admin\Http\Controllers\Admin\JobTypeController;
 use Modules\Admin\Http\Controllers\Admin\PackageController;
+use Modules\Admin\Http\Controllers\Admin\CommercialPlanController;
+use Modules\Admin\Http\Controllers\Admin\CommercialProductController;
+use Modules\Admin\Http\Controllers\Admin\Finance\FinanceAdjustmentController;
+use Modules\Admin\Http\Controllers\Admin\Finance\FinanceCreditNoteController;
+use Modules\Admin\Http\Controllers\Admin\Finance\FinanceDebitNoteController;
+use Modules\Admin\Http\Controllers\Admin\Finance\FinanceHubFeeController;
+use Modules\Admin\Http\Controllers\Admin\Finance\FinanceInvoiceController;
+use Modules\Admin\Http\Controllers\Admin\Finance\FinanceOverviewController;
+use Modules\Admin\Http\Controllers\Admin\Finance\FinancePaymentController;
+use Modules\Admin\Http\Controllers\Admin\Finance\FinanceReconciliationController;
+use Modules\Admin\Http\Controllers\Admin\Finance\FinanceRefundController;
+use Modules\Admin\Http\Controllers\Admin\Finance\FinanceSettingsController;
+use Modules\Admin\Http\Controllers\Admin\Finance\FinanceStatementController;
+use Modules\Admin\Http\Controllers\Admin\Finance\FinanceVatReportController;
 use Modules\Admin\Http\Controllers\Admin\ServiceController;
 use Modules\Admin\Http\Controllers\Admin\SettingController;
 use Modules\Admin\Http\Controllers\PaymentMethodController;
@@ -182,13 +196,30 @@ Route::group(['middleware' => 'auth:admin'], function () {
         Route::prefix('packages')->group(function () {
 
             Route::get('/', [PackageController::class, 'index'])->name('admin.packages');
-            Route::get('/add', [PackageController::class, 'add'])->name('admin.package.add');
-            Route::post('/store', [PackageController::class, 'store'])->name('admin.package.store');
-            Route::post('/update', [PackageController::class, 'update'])->name('admin.package.update');
-            Route::get('/edit/{id}', [PackageController::class, 'edit'])->name('admin.package.edit');
-            Route::get('/destroy/{id}', [PackageController::class, 'destroy'])->name('admin.package.destroy');
+            Route::get('/add', [CommercialPlanController::class, 'form'])->name('admin.package.add');
+            Route::get('/founding-50', [\Modules\Admin\Http\Controllers\Admin\Founding50Controller::class, 'show'])->name('admin.founding50.show');
+            Route::put('/founding-50', [\Modules\Admin\Http\Controllers\Admin\Founding50Controller::class, 'update'])->name('admin.founding50.update');
+            Route::post('/founding-50/test-awards', [\Modules\Admin\Http\Controllers\Admin\Founding50Controller::class, 'openTestAwards'])->name('admin.founding50.open-test-awards');
+            Route::post('/founding-50/stop', [\Modules\Admin\Http\Controllers\Admin\Founding50Controller::class, 'stop'])->name('admin.founding50.stop');
+            Route::post('/founding-50/resume', [\Modules\Admin\Http\Controllers\Admin\Founding50Controller::class, 'resume'])->name('admin.founding50.resume');
+            Route::get('/promotions', [\Modules\Admin\Http\Controllers\Admin\PromotionalDiscountController::class, 'index'])->name('admin.promotions.index');
+            Route::post('/promotions', [\Modules\Admin\Http\Controllers\Admin\PromotionalDiscountController::class, 'store'])->name('admin.promotions.store');
+            Route::post('/promotions/assign', [\Modules\Admin\Http\Controllers\Admin\PromotionalDiscountController::class, 'assign'])->name('admin.promotions.assign');
+            Route::post('/promotions/{id}', [\Modules\Admin\Http\Controllers\Admin\PromotionalDiscountController::class, 'update'])->whereNumber('id')->name('admin.promotions.update');
+            Route::post('/promotions/{id}/revoke', [\Modules\Admin\Http\Controllers\Admin\PromotionalDiscountController::class, 'revoke'])->whereNumber('id')->name('admin.promotions.revoke');
+            Route::post('/store', [CommercialPlanController::class, 'store'])->name('admin.package.store');
+            Route::get('/edit/{plan}', [CommercialPlanController::class, 'form'])->name('admin.package.edit');
+            Route::get('/{plan}', [CommercialPlanController::class, 'show'])->name('admin.package.show');
+            Route::put('/{plan}', [CommercialPlanController::class, 'update'])->name('admin.package.update');
+            Route::delete('/{plan}', [CommercialPlanController::class, 'destroy'])->name('admin.package.destroy');
         });
-        Route::get('/product', [PackageController::class, 'packageProducts'])->name('admin.products');
+        Route::get('/product', [CommercialProductController::class, 'index'])->name('admin.products');
+        Route::get('/product/create', [CommercialProductController::class, 'create'])->name('admin.products.create');
+        Route::get('/product/features', [CommercialProductController::class, 'features'])->name('admin.products.features');
+        Route::post('/product', [CommercialProductController::class, 'store'])->name('admin.products.store');
+        Route::get('/product/{product}', [CommercialProductController::class, 'show'])->name('admin.products.show');
+        Route::get('/product/{product}/edit', [CommercialProductController::class, 'edit'])->name('admin.products.edit');
+        Route::put('/product/{product}', [CommercialProductController::class, 'update'])->name('admin.products.update');
 
         Route::get('/reference/data', [ReferneceDataController::class, 'index'])->name('admin.ref.data');
 
@@ -491,6 +522,124 @@ Route::group(['middleware' => 'auth:admin'], function () {
 
 
         /******** End Setting ********/
+
+        /********  Finance (Phase 7)  ********/
+
+        /*
+         * Every finance route is gated twice: once here, and once inside the controller against the same permission
+         * name. The middleware is what keeps a page unreachable; the controller check is what keeps it honest if the
+         * routing table ever changes. Raising an adjustment ('Adjustment Request') and signing one off
+         * ('Adjustment Approve') are different permissions, so the approval queue route carries the lighter one and
+         * the controller demands the heavier one only when the decision being posted is an approval.
+         */
+        Route::prefix('finance')->name('admin.finance.')->group(function () {
+
+            Route::middleware('can:Finance Overview')->group(function () {
+                Route::get('/overview', [FinanceOverviewController::class, 'index'])->name('overview');
+            });
+
+            Route::prefix('invoices')->name('invoices.')->middleware('can:Commercial Invoices')->group(function () {
+                // 'export' is declared before the {invoice} wildcard so the word is never read as an id.
+                Route::get('/', [FinanceInvoiceController::class, 'index'])->name('index');
+                Route::get('/export', [FinanceInvoiceController::class, 'export'])->name('export');
+                Route::get('/{invoice}', [FinanceInvoiceController::class, 'show'])->name('show');
+                Route::get('/{invoice}/pdf', [FinanceInvoiceController::class, 'pdf'])->name('pdf');
+                Route::post('/{invoice}/finalize', [FinanceInvoiceController::class, 'finalize'])->name('finalize');
+                Route::post('/{invoice}/sync', [FinanceInvoiceController::class, 'sync'])->name('sync');
+            });
+
+            Route::prefix('payments')->name('payments.')->middleware('can:Payments')->group(function () {
+                Route::get('/', [FinancePaymentController::class, 'index'])->name('index');
+                Route::get('/export', [FinancePaymentController::class, 'export'])->name('export');
+                Route::get('/{transaction}', [FinancePaymentController::class, 'show'])->name('show');
+            });
+
+            Route::prefix('hub-fees')->name('hub-fees.')->middleware('can:Payments')->group(function () {
+                Route::get('/', [FinanceHubFeeController::class, 'index'])->name('index');
+                Route::get('/export', [FinanceHubFeeController::class, 'export'])->name('export');
+            });
+
+            Route::prefix('statements')->name('statements.')->middleware('can:Statements')->group(function () {
+                Route::get('/', [FinanceStatementController::class, 'index'])->name('index');
+                Route::get('/{business}', [FinanceStatementController::class, 'show'])->name('show');
+                Route::get('/{business}/pdf', [FinanceStatementController::class, 'pdf'])->name('pdf');
+                Route::get('/{business}/csv', [FinanceStatementController::class, 'csv'])->name('csv');
+            });
+
+            Route::middleware('can:Credit Notes')->group(function () {
+                Route::prefix('credit-notes')->name('credit-notes.')->group(function () {
+                    Route::get('/', [FinanceCreditNoteController::class, 'index'])->name('index');
+                    Route::get('/{note}', [FinanceCreditNoteController::class, 'show'])->name('show');
+                    Route::post('/{note}/submit', [FinanceCreditNoteController::class, 'submit'])->name('submit');
+                    Route::post('/{note}/approve', [FinanceCreditNoteController::class, 'approve'])->name('approve');
+                    Route::post('/{note}/reject', [FinanceCreditNoteController::class, 'reject'])->name('reject');
+                    Route::post('/{note}/cancel', [FinanceCreditNoteController::class, 'cancel'])->name('cancel');
+                    Route::post('/{note}/issue', [FinanceCreditNoteController::class, 'issue'])->name('issue');
+                    Route::post('/{note}/void', [FinanceCreditNoteController::class, 'void'])->name('void');
+                });
+
+                Route::post('/invoices/{invoice}/credit-notes', [FinanceCreditNoteController::class, 'store'])->name('invoices.credit-notes');
+            });
+
+            Route::middleware('can:Debit Notes')->group(function () {
+                Route::prefix('debit-notes')->name('debit-notes.')->group(function () {
+                    Route::get('/', [FinanceDebitNoteController::class, 'index'])->name('index');
+                    Route::get('/pending/{business}', [FinanceDebitNoteController::class, 'pending'])->name('pending');
+                    Route::get('/{note}', [FinanceDebitNoteController::class, 'show'])->name('show');
+                    Route::post('/{note}/submit', [FinanceDebitNoteController::class, 'submit'])->name('submit');
+                    Route::post('/{note}/approve', [FinanceDebitNoteController::class, 'approve'])->name('approve');
+                    Route::post('/{note}/reject', [FinanceDebitNoteController::class, 'reject'])->name('reject');
+                    Route::post('/{note}/cancel', [FinanceDebitNoteController::class, 'cancel'])->name('cancel');
+                    Route::post('/{note}/issue', [FinanceDebitNoteController::class, 'issue'])->name('issue');
+                    Route::post('/{note}/void', [FinanceDebitNoteController::class, 'void'])->name('void');
+                });
+
+                // A debit note may also be drafted with no invoice to sit on, which is why {invoice} is optional
+                // here and required for the credit note above.
+                Route::post('/debit-notes', [FinanceDebitNoteController::class, 'store'])->name('debit-notes.store');
+                Route::post('/invoices/{invoice}/debit-notes', [FinanceDebitNoteController::class, 'store'])->name('invoices.debit-notes');
+            });
+
+            Route::middleware('can:Refunds')->group(function () {
+                Route::prefix('refunds')->name('refunds.')->group(function () {
+                    Route::get('/', [FinanceRefundController::class, 'index'])->name('index');
+                    Route::get('/{refund}', [FinanceRefundController::class, 'show'])->name('show');
+                    Route::post('/{refund}/submit', [FinanceRefundController::class, 'submit'])->name('submit');
+                    Route::post('/{refund}/approve', [FinanceRefundController::class, 'approve'])->name('approve');
+                    Route::post('/{refund}/reject', [FinanceRefundController::class, 'reject'])->name('reject');
+                    Route::post('/{refund}/cancel', [FinanceRefundController::class, 'cancel'])->name('cancel');
+                    Route::post('/{refund}/issue', [FinanceRefundController::class, 'issue'])->name('issue');
+                });
+
+                Route::post('/invoices/{invoice}/refunds', [FinanceRefundController::class, 'store'])->name('invoices.refunds');
+                Route::post('/credit-notes/{note}/refund', [FinanceRefundController::class, 'fromCreditNote'])->name('credit-notes.refund');
+            });
+
+            Route::middleware('can:Adjustment Request')->group(function () {
+                Route::get('/adjustments', [FinanceAdjustmentController::class, 'index'])->name('adjustments');
+                Route::post('/adjustments/decide', [FinanceAdjustmentController::class, 'decide'])->name('adjustments.decide');
+            });
+
+            Route::middleware('can:VAT Configuration')->group(function () {
+                Route::get('/vat-reports', [FinanceVatReportController::class, 'index'])->name('vat-reports');
+                Route::get('/vat-reports/csv', [FinanceVatReportController::class, 'csv'])->name('vat-reports.csv');
+
+                Route::get('/settings', [FinanceSettingsController::class, 'index'])->name('settings');
+                Route::post('/settings/{group}', [FinanceSettingsController::class, 'save'])->name('settings.save');
+                Route::post('/settings/{group}/approve', [FinanceSettingsController::class, 'approve'])->name('settings.approve');
+                Route::post('/tax-rates', [FinanceSettingsController::class, 'storeRate'])->name('tax-rates.store');
+                Route::post('/tax-rates/{rate}/activate', [FinanceSettingsController::class, 'activateRate'])->name('tax-rates.activate');
+                Route::post('/tax-rates/{rate}/retire', [FinanceSettingsController::class, 'retireRate'])->name('tax-rates.retire');
+            });
+
+            Route::middleware('can:Reconciliation')->group(function () {
+                Route::get('/reconciliation', [FinanceReconciliationController::class, 'index'])->name('reconciliation');
+                Route::post('/reconciliation/run', [FinanceReconciliationController::class, 'run'])->name('reconciliation.run');
+                Route::post('/reconciliation/{finding}/decide', [FinanceReconciliationController::class, 'decide'])->name('reconciliation.decide');
+            });
+        });
+
+        /********  End Finance (Phase 7)  ********/
 
         /********  Warranty Job ********/
 

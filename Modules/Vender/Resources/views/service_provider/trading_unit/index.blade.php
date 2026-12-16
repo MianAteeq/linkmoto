@@ -258,6 +258,19 @@
                     </div>
                 </div>
 
+                @if (!empty($tradeUnitChargeWarning))
+                    <div class="alert alert-warning m-2" role="alert" style="border: 1px solid #8a5a00; color: #5c3c00;">
+                        <strong>Additional Trade Unit Charges Apply:</strong>
+                        Only {{ $tradeUnitChargeWarning['included'] }} Trade Unit is included in your subscription package
+                        (you currently have {{ $tradeUnitChargeWarning['active'] }} active). Adding another Trade Unit
+                        @if (!empty($tradeUnitChargeWarning['unit_price_formatted']))
+                            will incur an additional charge of <strong>{{ $tradeUnitChargeWarning['unit_price_formatted'] }}/month</strong> (+ applicable VAT), prorated for the current billing period and billed on future renewals.
+                        @else
+                            will incur additional monthly Trade Unit charges (+ applicable VAT).
+                        @endif
+                    </div>
+                @endif
+
                 <div class="row m-0 mt-2 search-row">
                     <div class="col-md-11 col-10">
                         <input type="text" class="form-control" id="myInputTextField"
@@ -341,7 +354,10 @@
                 </div>
 
                 <div class="footers">
-                    <a href="{{ route('vender.service.provider.trading.unit.add') }}">
+                    <a href="{{ route('vender.service.provider.trading.unit.add') }}"
+                       @if (!empty($tradeUnitChargeWarning))
+                           onclick="return confirm('Only {{ $tradeUnitChargeWarning['included'] }} Trade Unit is included in your package. Adding another Trade Unit will incur {{ !empty($tradeUnitChargeWarning['unit_price_formatted']) ? $tradeUnitChargeWarning['unit_price_formatted'] . '/month (+ VAT)' : 'additional monthly charges (+ VAT)' }}. Continue?');"
+                       @endif>
                         <button type="button" class="btn btn-dark round btn-min-width m-0"
                             style="float: right;">Add</button>
                     </a>

@@ -1257,6 +1257,11 @@ class BookingController extends Controller
 
     public function statusBooking(Request $request)
     {
+        return \Illuminate\Support\Facades\DB::transaction(fn () => $this->updateBookingStatus($request), 3);
+    }
+
+    private function updateBookingStatus(Request $request)
+    {
         try {
             $validator = \Validator::make($request->all(), [
                 'booking_id' =>  ['required'],
@@ -1271,9 +1276,17 @@ class BookingController extends Controller
                 return response()->json($responseArr);
             }
             $vender_id = $request->user()->vender_id == 0 ? $request->user()->id : $request->user()->vender_id;
-            $quote = Booking::find($request['booking_id']);
+            $quote = Booking::where('vender_id', $vender_id)
+                ->where('trading_id', $request->user()->default_trading_unit)
+                ->lockForUpdate()->find($request['booking_id']);
+            abort_unless($quote, 404);
             if ($request['status'] == "ARRIVED") {
-                $already_jobs = Booking::find($request['booking_id']);
+                if ($quote->status === 'ARRIVED') {
+                    return response()->json(['status' => true, 'message' => 'Booking already checked in.']);
+                }
+                abort_unless($quote->status === 'BOOKED' || (int) $quote->job_id > 0, 409,
+                    'Only a confirmed booking can be checked in.');
+                $already_jobs = $quote;
 
                 if ($already_jobs['job_no'] == null) {
                     $latestOrder = Booking::orderBy('job_id', 'DESC')->first();
@@ -1358,6 +1371,12 @@ class BookingController extends Controller
             $notification->message = "Service Provider Change the status of the Booking  Please View";
             $notification->save();
 
+            if ($request['status'] === 'ARRIVED' && $quote->status === 'BOOKED') {
+                app(\App\Services\Commercial\HubBookingFeeService::class)->recordCheckIn(
+                    $quote->id, 'check-in:' . \Illuminate\Support\Str::uuid()
+                );
+            }
+
             $client = Client::find(Booking::find($request['booking_id'])->contact_detail_id);
             // if (isset($client)) {
             //     if(isset($client['token'])){
@@ -1431,12 +1450,7 @@ class BookingController extends Controller
                 'message' => "Status Change to " . str_replace('_', ' ', strtoupper($status)) . " Successfully",
             ]);
         } catch (Exception $e) {
-
-            return response()->json([
-                'status' => false,
-                'error' => $e->getMessage(),
-                'message' => "Error while Status Booking ",
-            ]);
+            throw $e;
         }
     }
 

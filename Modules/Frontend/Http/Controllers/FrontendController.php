@@ -5,7 +5,7 @@ namespace Modules\Frontend\Http\Controllers;
 use Illuminate\Contracts\Support\Renderable;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
-use Modules\Admin\Entities\Packages;
+use App\Models\Commercial\SubscriptionPlan;
 use Modules\Admin\Entities\PackagesFeature;
 use Modules\Admin\Entities\Services;
 
@@ -34,8 +34,16 @@ class FrontendController extends Controller
 
     public function pricing()
     {
-        $packages = Packages::with('features')->where('status', 0)->get();
-        return view('frontend::pricing', get_defined_vars());
+        $now = now();
+        $plans = SubscriptionPlan::query()->where('active', true)->where('public', true)
+            ->with([
+                'products' => fn ($query) => $query->where('commercial_products.active', true),
+                'prices' => fn ($query) => $query->where('status', 'active')
+                    ->where('effective_from', '<=', $now)
+                    ->where(fn ($dates) => $dates->whereNull('effective_until')->orWhere('effective_until', '>', $now))
+                    ->orderByDesc('effective_from'),
+            ])->orderBy('display_order')->orderBy('id')->get();
+        return view('frontend::pricing', compact('plans'));
     }
 
     public function contact()

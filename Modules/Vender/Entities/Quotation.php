@@ -58,7 +58,7 @@ class Quotation extends Model
 
     public function vehicle(): BelongsTo
     {
-        return $this->belongsTo(Vehicle::class, 'vehicle_id', 'id');
+        return $this->belongsTo(Vehicle::class, 'vehicle_id', 'id')->withTrashed();
     }
 
     /**************** Contact Detail ************************/

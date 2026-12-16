@@ -140,6 +140,16 @@ class BookingController extends Controller
 
     public function requestBooking(Request $request)
     {
+        return $this->createBookingRequest($request, false);
+    }
+
+    public function requestConnectBooking(Request $request)
+    {
+        return $this->createBookingRequest($request, true);
+    }
+
+    private function createBookingRequest(Request $request, bool $hubConnect)
+    {
         $validator = \Validator::make($request->all(), [
             'provider_id' => ['required', 'integer', 'exists:trading_units,id'],
             'vehicle_id' => ['required', 'integer'],
@@ -170,8 +180,12 @@ class BookingController extends Controller
             ], 422);
         }
 
+        $tradingUnit = TradingUnit::findOrFail($request->integer('provider_id'));
+        abort_unless(app(\App\Services\Commercial\EntitlementService::class)->canAcceptHubRequests((int) $tradingUnit->vender_id),
+            403, 'This provider does not accept booking requests through Hub.');
+
         $availableSlots = $this->slotsForProviderDate(
-            $request->integer('provider_id'),
+            $tradingUnit->id,
             $request->input('booking_date')
         );
         $requestedTime = Carbon::parse($request->input('booking_time'))->format('g:i A');
@@ -191,10 +205,21 @@ class BookingController extends Controller
             ], 422);
         }
 
-        $tradingUnit = TradingUnit::findOrFail($request->integer('provider_id'));
-
         try {
-            $booking = DB::transaction(function () use ($request, $client, $vehicle, $tradingUnit) {
+            $booking = DB::transaction(function () use ($request, $client, $vehicle, $tradingUnit, $hubConnect) {
+                if ($hubConnect) {
+                    abort_unless(strtoupper((string) $tradingUnit->status) === 'ACTIVE', 403);
+
+                    $configuredVatBps = config('commercial_billing.hub_booking_fee_vat_bps');
+                    if ($configuredVatBps === null || $configuredVatBps === '') {
+                        $configuredVatBps = app(\App\Services\Commercial\FinancialSettings::class)
+                            ->get('tax_policy.hub_booking_fee_vat_bps');
+                    }
+                    $vatRate = filter_var($configuredVatBps, FILTER_VALIDATE_INT,
+                        ['options' => ['min_range' => 0, 'max_range' => 10000]]);
+                    abort_if($vatRate === false, 503, 'Hub Connect fee tax configuration is unavailable.');
+                }
+
                 $contact = ContactDetail::firstOrCreate(
                     ['hub_id' => $client->id, 'vender_id' => $tradingUnit->vender_id],
                     [
@@ -300,6 +325,10 @@ class BookingController extends Controller
                     'city' => $request->input('city_and_postcode'),
                 ]);
 
+                if ($hubConnect) {
+                    app(\App\Services\Commercial\HubBookingFeeService::class)->registerHubBooking($booking, $vatRate);
+                }
+
                 foreach ($resolvedJobRequests as $item) {
                     $product = !empty($item['product_id'])
                         ? \Modules\Vender\Entities\QuickProduct::with('job_types')->find($item['product_id'])
@@ -358,6 +387,8 @@ class BookingController extends Controller
                 'booking' => $booking,
                 'message' => 'Booking request sent successfully.',
             ], 201);
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            throw $e;
         } catch (Exception $e) {
             \Log::error('Client booking request failed.', [
                 'client_id' => $client->id,
@@ -392,6 +423,9 @@ class BookingController extends Controller
 
 
             $vender_id = TradingUnit::find($request['trading_id'])->vender_id;
+            if (!app(\App\Services\Commercial\EntitlementService::class)->canAcceptHubRequests((int) $vender_id)) {
+                return response()->json(['status' => false, 'message' => 'This provider does not accept booking requests through Hub.'], 403);
+            }
             $latestOrderContact = ContactDetail::orderBy('created_at', 'DESC')->first();
             // return 'BKG-SVP' . str_pad($latestOrder->id? $latestOrder->id+1 :0 + 1, 8, "0", STR_PAD_LEFT);
             $contact_detail=ContactDetail::where('hub_id',$request->user()->id)->where('vender_id',$vender_id)->first();

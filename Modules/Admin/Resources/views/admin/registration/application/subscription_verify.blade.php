@@ -147,6 +147,7 @@ table.dataTable tfoot th, table.dataTable tfoot td {
 @endsection
 
 @section('content')
+    @include('admin::admin.registration.application.commercial-billing-review')
 
 <div class="row">
     <div class="col-md-3">
@@ -181,7 +182,7 @@ table.dataTable tfoot th, table.dataTable tfoot td {
                                 <h6 class="mb-0">Product</h6>
                             </div>
                             <div class="col-sm-7 text-secondary">
-                               {{$user['profile']['product_name']}}
+                               {{ $user->profile?->requestedCommercialPlan?->products->pluck('name')->join(', ') ?? $user->profile?->product_name }}
                             </div>
                         </div>
                         <hr>
@@ -190,7 +191,7 @@ table.dataTable tfoot th, table.dataTable tfoot td {
                                 <h6 class="mb-0">Plan</h6>
                             </div>
                             <div class="col-sm-7 text-secondary">
-                               {{$user['profile']['package']['name']}}
+                               {{ $user->profile?->requestedCommercialPlan?->name ?? $user->profile?->package?->name ?? 'No plan selected' }}
                             </div>
                         </div>
 

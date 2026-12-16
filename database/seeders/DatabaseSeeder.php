@@ -25,6 +25,7 @@ class DatabaseSeeder extends Seeder
             // UserSeeder::class,
             // // AdminSeeder::class,
             PermissionSeeder::class,
+            AdminPermissionsSeeder::class,
             // ColorSeeder::class,
             // EngineSizeSeeder::class,
             // FuelTypeSeeder::class,

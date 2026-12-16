@@ -3,6 +3,15 @@
 @section('css_custom')
     <link rel="stylesheet" type="text/css" href="/modules/admin/app-assets/vendors/css/tables/datatable/datatables.min.css">
     <style>
+        .subscription-list { border: 2px solid #000; border-radius: 8px; background: #fff; }
+        .subscription-list h3 { border-bottom: 2px solid #000; padding: 12px 16px; margin: 0; font-size: 21px; color: #000; }
+        .subscription-list .subscription-body { padding: clamp(12px, 2vw, 24px); }
+        .subscription-list .subscription-search { width: 100%; max-width: 30rem; border: 1px solid #64748b; border-radius: 8px; min-height: 44px; }
+        .subscription-list table.dataTable tbody td { padding: 14px 12px; font-size: 14px; color: #172438; }
+        .subscription-list table.dataTable thead th { padding: 12px; font-size: 13px; background: #f4f6f8; color: #172438; }
+        .subscription-list .subscription-date { white-space: nowrap; }
+        .subscription-list .subscription-status { font-weight: 600; }
+        .subscription-list .subscription-status-active { color: #166534; }
         /* --- Table & UI cleanup --- */
         .dataTables_wrapper .dataTables_length,
         .dataTables_wrapper .dataTables_filter,
@@ -211,24 +220,13 @@
                 <a href="{{ route('vender.invoice.index') }}" class="nav-btn ">Invoices</a>
             </div>
 
-            <div style="border: 2px solid black; border-radius: 6px; background: white;">
-                <div style="border-bottom: 2px solid black; padding: 10px;">
-                    <h3 style="font-size: 20px; color: black; margin: 0;">Subscriptions</h3>
-                </div>
-
-                <div class="row m-0 mt-2 p-1 search-row">
-                    <div class="col-10">
-                        <input type="text" class="form-control" id="myInputTextField"
-                            style="border: 2px solid black; border-radius: 6px;" placeholder="Search">
-                    </div>
-                    <div class="col-2 text-center">
-                        <a href="#"><i class="ft-filter" style="font-size: 28px; color: black;"></i></a>
-                    </div>
-                </div>
-
-                <div class="p-1">
-                    {{-- Added mb-4 for extra spacing at the bottom --}}
-                    <div class="table-responsive mb-4">
+            <div class="subscription-list">
+                <h3>Subscriptions</h3>
+                <div class="subscription-body">
+                    <label for="myInputTextField" class="sr-only">Search subscriptions</label>
+                    <input type="search" class="form-control subscription-search mb-2" id="myInputTextField"
+                        placeholder="Search subscriptions">
+                    <div class="table-responsive">
                         <table class="table table-striped table-bordered zero-configuration" style="width: 100%;">
                             <thead>
                                 <tr class="text-center">
@@ -236,12 +234,72 @@
                                     <th>Product</th>
                                     <th>Plan</th>
                                     <th>Start Date</th>
-                                    <th>End Date</th>
+                                    <th>End / renewal date</th>
                                     <th>Status</th>
                                     <th>Action</th>
                                 </tr>
                             </thead>
                             <tbody>
+                                @foreach ($commercialSubscriptions as $subscription)
+                                    <tr class="text-center">
+                                        <td class="align-middle">C-{{ $subscription->id }}</td>
+                                        <td class="align-middle">{{ $subscription->plan?->products->pluck('name')->join(', ') ?: '—' }}</td>
+                                        <td class="align-middle">{{ $subscription->plan?->name ?? '—' }}</td>
+                                        <td class="align-middle">{{ $subscription->activated_at ? \Illuminate\Support\Carbon::parse($subscription->activated_at)->format('d/m/Y') : '—' }}</td>
+                                        <td class="align-middle subscription-date">
+                                            @if ($subscription->ends_at)
+                                                {{ \Illuminate\Support\Carbon::parse($subscription->ends_at)->format('d/m/Y') }}
+                                                <small class="d-block text-muted">Subscription end</small>
+                                            @elseif ($subscription->cancel_at_period_end && $subscription->current_period_end)
+                                                {{ \Illuminate\Support\Carbon::parse($subscription->current_period_end)->format('d/m/Y') }}
+                                                <small class="d-block text-muted">Scheduled cancellation</small>
+                                            @elseif ($subscription->stripe_status === 'trialing' && $subscription->trial_ends_at)
+                                                {{ \Illuminate\Support\Carbon::parse($subscription->trial_ends_at)->format('d/m/Y') }}
+                                                <small class="d-block text-muted">Trial ends</small>
+                                            @elseif (in_array($subscription->stripe_status, ['active', 'trialing', 'past_due'], true) && $subscription->current_period_end)
+                                                {{ \Illuminate\Support\Carbon::parse($subscription->current_period_end)->format('d/m/Y') }}
+                                                <small class="d-block text-muted">Billing period ends</small>
+                                            @else
+                                                <small class="text-muted">No date recorded</small>
+                                            @endif
+                                        </td>
+                                        <td class="align-middle">
+                                            <span class="subscription-status {{ $subscription->access_status === 'active' ? 'subscription-status-active' : '' }}">
+                                                {{ $subscription->access_status === 'active' && $subscription->stripe_status === 'trialing'
+                                                    ? 'Trialing' : \Illuminate\Support\Str::headline($subscription->access_status) }}
+                                            </span>
+                                            @if (in_array($subscription->payment_status, ['failed', 'overdue'], true))
+                                                <small class="d-block text-danger">Payment outstanding</small>
+                                            @endif
+                                        </td>
+                                        <td class="align-middle">
+                                            @if ($canManageCommercialBilling)
+                                                <a href="{{ route('vender.commercial.billing') }}">Billing</a>
+                                            @else
+                                                —
+                                            @endif
+                                        </td>
+                                    </tr>
+                                @endforeach
+                                @if ($requestedPlan && $commercialSubscriptions->isEmpty())
+                                    <tr class="text-center">
+                                        <td class="align-middle">—</td>
+                                        <td class="align-middle">{{ $requestedPlan->products->pluck('name')->join(', ') }}</td>
+                                        <td class="align-middle">{{ $requestedPlan->name }}</td>
+                                        <td class="align-middle">—</td>
+                                        <td class="align-middle">—</td>
+                                        <td class="align-middle">
+                                            {{ $canManageCommercialBilling ? 'Awaiting activation' : ($cardVerified ? 'Card verified' : 'Card verification required') }}
+                                        </td>
+                                        <td class="align-middle">
+                                            @if ($canManageCommercialBilling)
+                                                <a href="{{ route('vender.commercial.billing') }}">Billing</a>
+                                            @else
+                                                <a href="{{ route('vender.profiles') }}">Application</a>
+                                            @endif
+                                        </td>
+                                    </tr>
+                                @endif
                                 @foreach ($subscriptions as $account)
                                     <tr class="text-center">
                                         <td class="align-middle">{{ $loop->iteration }}</td>
@@ -278,9 +336,10 @@
                 "iDisplayLength": 10,
                 "bAutoWidth": false,
                 "ordering": false,
+                "language": { "emptyTable": "No subscriptions or plan selections yet." },
             });
 
-            $('#myInputTextField').keyup(function() {
+            $('#myInputTextField').on('input', function() {
                 oTable.search($(this).val()).draw();
             });
         });

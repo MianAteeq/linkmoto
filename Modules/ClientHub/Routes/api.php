@@ -143,6 +143,7 @@ Route::group(['middleware' => ['cors']], function () {
             Route::post('booking/update', [BookingController::class, 'updateBooking']);
             Route::post('booking/cancel', [BookingController::class, 'cancelBooking']);
             Route::post('booking/request', [BookingController::class, 'requestBooking']);
+            Route::post('hub-connect/booking/request', [BookingController::class, 'requestConnectBooking']);
             Route::post('booking/available-slots', [BookingController::class, 'availableSlots']);
 
             Route::post('find/booking', [BookingController::class, 'getSingleBooking']);
@@ -165,6 +166,10 @@ Route::group(['middleware' => ['cors']], function () {
             Route::post('get/single/payment', [InvoiceController::class, 'fetchSinglePayment']);
             Route::post('get/single/payment/pdf', [InvoiceController::class, 'fetchPaymentPdf']);
             Route::post('pay/invoice', [InvoiceController::class, 'payInvoice']);
+            Route::post('invoice/payment-link', [InvoiceController::class, 'createCardPaymentLink']);
+            Route::post('invoice/payment-link/verify', [InvoiceController::class, 'verifyCardPaymentLink']);
+            Route::post('invoice/payment-intent', [InvoiceController::class, 'createCardPaymentIntent']);
+            Route::post('invoice/payment-intent/confirm', [InvoiceController::class, 'confirmCardPaymentIntent']);
 
             /************  Notifications  ***************/
             Route::get('notifications', [NotificationController::class, 'index']);

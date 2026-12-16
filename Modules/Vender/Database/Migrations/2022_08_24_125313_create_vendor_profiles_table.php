@@ -16,7 +16,7 @@ return new class extends Migration
         Schema::create('vendor_profiles', function (Blueprint $table) {
                 $table->id();
                 $table->integer('vender_id')->nullable();
-                $table->integer('step')->nullable();
+                $table->decimal('step', 8, 2)->nullable();
                 $table->string('operation_type')->nullable();
                 $table->string('trading_name')->nullable();
                 $table->string('phone_no')->nullable();
@@ -63,7 +63,7 @@ return new class extends Migration
                 $table->integer('package_id')->nullable();
                 $table->integer('trading_name_status')->nullable();
                 $table->integer('is_term')->nullable();
-                $table->integer('edit_step')->nullable();
+                $table->decimal('edit_step', 8, 2)->nullable();
 
 
             $table->timestamps();

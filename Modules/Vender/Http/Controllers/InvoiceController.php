@@ -1079,4 +1079,428 @@ class InvoiceController extends Controller
             ]);
         }
     }
+
+    /**
+     * Create a Stripe Connect Checkout payment link for a customer invoice, deducting the
+     * 0.25% (+ VAT) platform fee and any uncollected £1.00 (+ VAT) Hub booking fee via application_fee_amount.
+     */
+    public function createPaymentLink(Request $request)
+    {
+        $prepared = $this->prepareConnectInvoiceCharge($request, 'Please complete Stripe Connect onboarding before creating an online payment link.');
+        if ($prepared instanceof \Illuminate\Http\JsonResponse) {
+            return $prepared;
+        }
+
+        /** @var Invoice $invoice */
+        $invoice = $prepared['invoice'];
+        $venderId = $prepared['vender_id'];
+        $amount = $prepared['amount'];
+        $grossMinor = $prepared['gross_minor'];
+        $connectAccount = $prepared['connect_account'];
+        $fee = $prepared['fee'];
+
+        $customerEmail = trim((string) ($request->input('email') ?: ($invoice->contact_email ?: $invoice->booking?->contact_detail?->email ?? '')));
+        $emailSent = false;
+
+        $stripe = app(\App\Services\Commercial\StripeConnect::class)->client();
+        $session = $stripe->checkout->sessions->create([
+            'mode' => 'payment',
+            'line_items' => [[
+                'price_data' => [
+                    'currency' => 'gbp',
+                    'unit_amount' => $grossMinor,
+                    'product_data' => [
+                        'name' => 'Invoice ' . ($invoice->invoice_no ?: '#' . $invoice->id),
+                    ],
+                ],
+                'quantity' => 1,
+            ]],
+            'payment_intent_data' => [
+                'application_fee_amount' => $fee['application_fee_minor'],
+                'metadata' => [
+                    'invoice_id' => (string) $invoice->id,
+                    'booking_id' => (string) ($invoice->booking_id ?? ''),
+                    'trade_unit_id' => (string) ($invoice->trading_id ?? ''),
+                    'business_id' => (string) $venderId,
+                ],
+            ],
+            'customer_email' => $customerEmail !== '' ? $customerEmail : null,
+            'success_url' => route('vender.invoice.payment-link.complete') . '?session_id={CHECKOUT_SESSION_ID}&account_id=' . urlencode($connectAccount->stripe_account_id),
+            'cancel_url' => route('vender.invoice.payment-link.cancel'),
+        ], ['stripe_account' => $connectAccount->stripe_account_id]);
+
+        if ($customerEmail !== '' && filter_var($customerEmail, FILTER_VALIDATE_EMAIL)) {
+            try {
+                $tradingName = TradingUnit::find($invoice->trading_id)?->name ?: config('app.name', 'Motonos');
+                $invoiceLabel = $invoice->invoice_no ?: ('#' . $invoice->id);
+                $formattedAmount = '£' . number_format($amount, 2);
+                $customerName = e((string) ($invoice->name ?: 'Customer'));
+                $safeUrl = e($session->url);
+                $html = '<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#111;">'
+                    . '<h2 style="margin:0 0 12px;">Payment link for Invoice ' . e($invoiceLabel) . '</h2>'
+                    . '<p>Hi ' . $customerName . ',</p>'
+                    . '<p>Please use the secure link below to pay <strong>' . e($formattedAmount) . '</strong> to <strong>' . e($tradingName) . '</strong>:</p>'
+                    . '<p style="margin:20px 0;"><a href="' . $safeUrl . '" style="display:inline-block;background:#f26622;color:#fff;text-decoration:none;padding:12px 20px;border-radius:6px;font-weight:700;">Pay ' . e($formattedAmount) . ' Now</a></p>'
+                    . '<p style="font-size:12px;color:#555;word-break:break-all;">Or copy this link: <a href="' . $safeUrl . '">' . $safeUrl . '</a></p>'
+                    . '</div>';
+
+                Mail::html($html, function ($message) use ($customerEmail, $tradingName, $invoiceLabel) {
+                    $message->to($customerEmail)
+                        ->from(config('mail.from.address'), $tradingName)
+                        ->subject('Payment link for Invoice ' . $invoiceLabel);
+                });
+                $emailSent = true;
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        }
+
+        return response()->json([
+            'status' => true,
+            'url' => $session->url,
+            'session_id' => $session->id,
+            'amount_minor' => $grossMinor,
+            'fee_breakdown' => $fee,
+            'email_sent' => $emailSent,
+            'emailed_to' => $emailSent ? $customerEmail : null,
+        ]);
+    }
+
+    public function verifyPaymentLink(Request $request)
+    {
+        $request->validate(['session_id' => ['required', 'string']]);
+        $venderId = $this->resolveVenderId($request->user());
+        $stripeAccountId = $venderId > 0
+            ? $this->resolveConnectAccount($venderId)?->stripe_account_id
+            : null;
+
+        $paid = $this->syncCheckoutSession($request->input('session_id'), $stripeAccountId ?: null);
+
+        return response()->json([
+            'status' => $paid,
+            'message' => $paid ? 'Payment confirmed.' : 'Payment is still pending.',
+        ]);
+    }
+
+    /**
+     * Issue a Stripe Terminal connection token and ensure a Terminal Location exists on the vendor's connected account.
+     */
+    public function createTerminalConnectionToken(Request $request)
+    {
+        $venderId = $this->resolveVenderId($request->user());
+        $connectAccount = $this->resolveConnectAccount($venderId);
+        if (!$connectAccount) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Please complete Stripe Connect onboarding before using Stripe Terminal.',
+            ], 422);
+        }
+
+        $stripe = app(\App\Services\Commercial\StripeConnect::class)->client();
+        $opts = ['stripe_account' => $connectAccount->stripe_account_id];
+        $token = $stripe->terminal->connectionTokens->create([], $opts);
+        $locationId = $this->resolveTerminalLocationId($stripe, $connectAccount->stripe_account_id, $venderId, (int) $request->input('trading_id', 0));
+
+        return response()->json([
+            'status' => true,
+            'secret' => $token->secret,
+            'location_id' => $locationId,
+            'stripe_account_id' => $connectAccount->stripe_account_id,
+        ]);
+    }
+
+    /**
+     * Create a card_present Direct Charge PaymentIntent on the vendor's connected Stripe account for Stripe Terminal.
+     */
+    public function createTerminalPaymentIntent(Request $request)
+    {
+        $prepared = $this->prepareConnectInvoiceCharge($request, 'Please complete Stripe Connect onboarding before accepting Terminal payments.');
+        if ($prepared instanceof \Illuminate\Http\JsonResponse) {
+            return $prepared;
+        }
+
+        /** @var Invoice $invoice */
+        $invoice = $prepared['invoice'];
+        $venderId = $prepared['vender_id'];
+        $grossMinor = $prepared['gross_minor'];
+        $connectAccount = $prepared['connect_account'];
+        $fee = $prepared['fee'];
+
+        $stripe = app(\App\Services\Commercial\StripeConnect::class)->client();
+        $opts = ['stripe_account' => $connectAccount->stripe_account_id];
+        $locationId = $this->resolveTerminalLocationId($stripe, $connectAccount->stripe_account_id, $venderId, (int) ($invoice->trading_id ?? 0));
+
+        $intent = $stripe->paymentIntents->create([
+            'amount' => $grossMinor,
+            'currency' => 'gbp',
+            'payment_method_types' => ['card_present'],
+            'capture_method' => 'automatic',
+            'application_fee_amount' => $fee['application_fee_minor'],
+            'description' => 'Invoice ' . ($invoice->invoice_no ?: '#' . $invoice->id),
+            'metadata' => [
+                'invoice_id' => (string) $invoice->id,
+                'booking_id' => (string) ($invoice->booking_id ?? ''),
+                'trade_unit_id' => (string) ($invoice->trading_id ?? ''),
+                'business_id' => (string) $venderId,
+                'channel' => 'stripe_terminal',
+            ],
+        ], $opts);
+
+        return response()->json([
+            'status' => true,
+            'client_secret' => $intent->client_secret,
+            'payment_intent_id' => $intent->id,
+            'location_id' => $locationId,
+            'stripe_account_id' => $connectAccount->stripe_account_id,
+            'amount_minor' => $grossMinor,
+            'fee_breakdown' => $fee,
+        ]);
+    }
+
+    /**
+     * Confirm a completed Stripe Terminal PaymentIntent and record the invoice transaction, Hub fee, and settlement.
+     */
+    public function confirmTerminalPayment(Request $request)
+    {
+        $request->validate(['payment_intent_id' => ['required', 'string']]);
+
+        $venderId = $this->resolveVenderId($request->user());
+        $connectAccount = $this->resolveConnectAccount($venderId);
+        if (!$connectAccount) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Stripe Connect account is not enabled for this business.',
+            ], 422);
+        }
+
+        $stripe = app(\App\Services\Commercial\StripeConnect::class)->client();
+        $intent = $stripe->paymentIntents->retrieve(
+            $request->input('payment_intent_id'),
+            [],
+            ['stripe_account' => $connectAccount->stripe_account_id]
+        );
+
+        if ($intent->status !== 'succeeded') {
+            return response()->json([
+                'status' => false,
+                'message' => 'Terminal payment is not completed yet (status: ' . $intent->status . ').',
+            ], 422);
+        }
+
+        $recorded = $this->recordConnectIntentSettlement($stripe, $intent, $connectAccount->stripe_account_id);
+
+        return response()->json([
+            'status' => $recorded,
+            'message' => $recorded ? 'Terminal payment confirmed.' : 'Unable to match invoice for this payment.',
+        ]);
+    }
+
+    public function completePaymentLink(Request $request)
+    {
+        $sessionId = (string) $request->query('session_id', '');
+        $accountId = trim((string) $request->query('account_id', ''));
+        $paid = $sessionId !== '' && $this->syncCheckoutSession($sessionId, $accountId !== '' ? $accountId : null);
+
+        $heading = $paid ? 'Payment received' : 'Payment pending';
+        $body = $paid
+            ? 'Thank you! Your electronic payment has been confirmed. You may close this window.'
+            : 'Your payment is being processed. You may close this window.';
+
+        return response('<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' . $heading . '</title></head><body style="font-family:Arial,sans-serif;max-width:520px;margin:60px auto;padding:24px;text-align:center;border:2px solid #111;border-radius:10px;"><h2>' . $heading . '</h2><p>' . $body . '</p></body></html>');
+    }
+
+    public function cancelPaymentLink()
+    {
+        return response('<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Payment cancelled</title></head><body style="font-family:Arial,sans-serif;max-width:520px;margin:60px auto;padding:24px;text-align:center;border:2px solid #111;border-radius:10px;"><h2>Payment cancelled</h2><p>No charge was made. You may close this window.</p></body></html>');
+    }
+
+    private function syncCheckoutSession(string $sessionId, ?string $stripeAccountId = null): bool
+    {
+        $stripe = app(\App\Services\Commercial\StripeConnect::class)->client();
+        $opts = $stripeAccountId ? ['stripe_account' => $stripeAccountId] : [];
+        $session = $stripe->checkout->sessions->retrieve($sessionId, ['expand' => ['payment_intent']], $opts);
+        if ($session->payment_status !== 'paid' || !$session->payment_intent) {
+            return false;
+        }
+
+        return $this->recordConnectIntentSettlement($stripe, $session->payment_intent, $stripeAccountId);
+    }
+
+    private function recordConnectIntentSettlement(\Stripe\StripeClient $stripe, object $intent, ?string $stripeAccountId = null): bool
+    {
+        $invoiceId = (int) ($intent->metadata->invoice_id ?? 0);
+        if ($invoiceId <= 0) {
+            return false;
+        }
+
+        $amountMinor = (int) ($intent->amount_received ?: ($intent->amount ?? 0));
+        $bookingId = (int) ($intent->metadata->booking_id ?? 0);
+        $chargeId = is_object($intent->latest_charge ?? null)
+            ? (string) $intent->latest_charge->id
+            : (string) ($intent->latest_charge ?? $intent->id);
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($invoiceId, $intent, $amountMinor, $bookingId, $chargeId) {
+            $invoice = Invoice::with('payments')->lockForUpdate()->find($invoiceId);
+            if (!$invoice) {
+                return;
+            }
+
+            if (!BookingTransaction::where('payment_ref', $intent->id)->exists()) {
+                $latestPay = BookingTransaction::orderBy('id', 'DESC')->first();
+                BookingTransaction::create([
+                    'vender_id' => $invoice->vender_id,
+                    'pay_no' => 'PAY-SVP' . str_pad($invoice->vender_id, 5, '0', STR_PAD_LEFT)
+                        . '-' . str_pad($latestPay ? $latestPay->id + 1 : 1, 5, '0', STR_PAD_LEFT),
+                    'invoice_id' => $invoice->id,
+                    'payment_date' => \Carbon\Carbon::now(),
+                    'payment_type' => 'Invoice Received',
+                    'payment_method' => 'Electronic',
+                    'amount' => round($amountMinor / 100, 2),
+                    'payment_ref' => $intent->id,
+                ]);
+            }
+
+            $newPaid = (float) BookingTransaction::where('invoice_id', $invoice->id)->sum('amount');
+            $invoice->status = ($invoice->total - $newPaid) <= 0 ? 'PAID' : 'DUE';
+            $invoice->save();
+
+            if ($bookingId > 0) {
+                $hubFees = app(\App\Services\Commercial\HubBookingFeeService::class);
+                $hubFees->reserve($bookingId, 'stripe_connect', $intent->id);
+                $hubFees->confirmElectronicCollection($bookingId, $intent->id, $chargeId);
+            }
+        });
+
+        app(\App\Services\Commercial\ConnectSettlementService::class)->project($stripe, (object) [
+            'type' => 'payment_intent.succeeded',
+            'account' => $stripeAccountId ?: (string) ($intent->transfer_data->destination ?? ''),
+            'data' => (object) ['object' => (object) ['id' => $intent->id]],
+        ]);
+
+        return true;
+    }
+
+    private function resolveVenderId($user): int
+    {
+        if (!$user) {
+            return 0;
+        }
+
+        return (int) ($user->vender_id == 0 ? $user->id : $user->vender_id);
+    }
+
+    private function resolveConnectAccount(int $venderId): ?\App\Models\Commercial\BusinessStripeAccount
+    {
+        if ($venderId <= 0) {
+            return null;
+        }
+
+        return \App\Models\Commercial\BusinessStripeAccount::query()
+            ->where('business_id', $venderId)
+            ->where('charges_enabled', true)
+            ->whereNotNull('stripe_account_id')
+            ->first();
+    }
+
+    private function prepareConnectInvoiceCharge(Request $request, string $onboardingMessage)
+    {
+        $validator = \Validator::make($request->all(), [
+            'invoice_id' => ['required', 'integer'],
+            'amount' => ['nullable', 'numeric', 'gt:0'],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'status' => false,
+                'message' => $validator->errors()->first(),
+            ], 422);
+        }
+
+        $venderId = $this->resolveVenderId($request->user());
+        $invoice = Invoice::with('payments')->where('vender_id', $venderId)->find($request->invoice_id);
+        if (!$invoice) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Invoice not found.',
+            ], 404);
+        }
+
+        $paidTotal = (float) $invoice->payments->sum('amount');
+        $remaining = max(0, round(((float) $invoice->total) - $paidTotal, 2));
+        if ($remaining <= 0) {
+            return response()->json([
+                'status' => false,
+                'message' => 'This invoice has no remaining balance.',
+            ], 422);
+        }
+
+        $amount = $request->filled('amount') ? round((float) $request->amount, 2) : $remaining;
+        if ($amount > $remaining) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Amount exceeds the remaining invoice balance.',
+            ], 422);
+        }
+
+        $connectAccount = $this->resolveConnectAccount($venderId);
+        if (!$connectAccount) {
+            return response()->json([
+                'status' => false,
+                'message' => $onboardingMessage,
+            ], 422);
+        }
+
+        $grossMinor = (int) round($amount * 100);
+        $hubFee = $invoice->booking_id
+            ? \Illuminate\Support\Facades\DB::table('hub_booking_fees')
+                ->where('booking_id', (int) $invoice->booking_id)
+                ->whereIn('eligibility_status', ['pending', 'eligible'])
+                ->whereIn('collection_status', ['uncollected', 'accrued'])
+                ->first()
+            : null;
+
+        $vatRateBps = (int) ($hubFee->vat_rate_bps
+            ?? config('commercial_billing.hub_booking_fee_vat_bps')
+            ?? app(\App\Services\Commercial\FinancialSettings::class)->get('tax_policy.hub_booking_fee_vat_bps', 2000)
+            ?? 2000);
+
+        $fee = app(\App\Services\Commercial\CustomerPaymentFeeCalculator::class)
+            ->calculate($grossMinor, $hubFee !== null, $vatRateBps);
+
+        return [
+            'vender_id' => $venderId,
+            'invoice' => $invoice,
+            'amount' => $amount,
+            'gross_minor' => $grossMinor,
+            'connect_account' => $connectAccount,
+            'fee' => $fee,
+        ];
+    }
+
+    private function resolveTerminalLocationId(\Stripe\StripeClient $stripe, string $stripeAccountId, int $venderId, int $tradingId = 0): string
+    {
+        $opts = ['stripe_account' => $stripeAccountId];
+        $existing = $stripe->terminal->locations->all(['limit' => 1], $opts);
+        if (!empty($existing->data[0]->id)) {
+            return (string) $existing->data[0]->id;
+        }
+
+        $trading = $tradingId > 0 ? TradingUnit::find($tradingId) : null;
+        $displayName = trim((string) ($trading?->name ?: config('app.name', 'Motonos') . ' Garage #' . $venderId));
+        $line1 = trim((string) ($trading?->address_line_1 ?? '')) ?: '123 High Street';
+        $city = trim((string) ($trading?->city ?? '')) ?: 'London';
+        $postalCode = trim((string) ($trading?->postcode ?? '')) ?: 'SW1A 1AA';
+
+        $location = $stripe->terminal->locations->create([
+            'display_name' => $displayName,
+            'address' => [
+                'line1' => $line1,
+                'city' => $city,
+                'postal_code' => $postalCode,
+                'country' => 'GB',
+            ],
+        ], $opts);
+
+        return (string) $location->id;
+    }
 }

@@ -182,11 +182,14 @@ style="border-radius: 7px;border: 2px solid black;padding: 10px;" @endif>
                                     @if ($user['profile']['is_main_account'] == 0)
                                         <li style="color:red">Your Main Contact</li>
                                     @endif
-                                    @if ($user['profile']['is_subscription'] == 0)
+                                    @if (!$user['profile']['requested_commercial_plan_id'] && $user['profile']['is_subscription'] == 0)
                                         <li style="color:red">Your Subscription</li>
                                     @endif
-                                    @if ($user['profile']['is_direct_debit'] == 0)
+                                    @if (!$user['profile']['requested_commercial_plan_id'] && $user['profile']['is_direct_debit'] == 0)
                                         <li style="color:red">Your Direct Debit Info</li>
+                                    @endif
+                                    @if ($user['profile']['requested_commercial_plan_id'] && !$user['profile']['commercial_card_verified_at'])
+                                        <li style="color:red">Verify your payment card</li>
                                     @endif
                                     @if ($user['profile']['is_term'] == 0)
                                         <li style="color:red">Your Term</li>
@@ -199,9 +202,10 @@ style="border-radius: 7px;border: 2px solid black;padding: 10px;" @endif>
                                     $user['profile']['is_vat'] == 0 ||
                                     $user['profile']['is_trading_names'] == 0 ||
                                     $user['profile']['is_main_account'] == 0 ||
-                                    $user['profile']['is_subscription'] == 0 ||
+                                    (!$user['profile']['requested_commercial_plan_id'] && $user['profile']['is_subscription'] == 0) ||
+                                    ($user['profile']['requested_commercial_plan_id'] && !$user['profile']['commercial_card_verified_at']) ||
                                     $user['profile']['is_term'] == 0 ||
-                                    $user['profile']['is_direct_debit'] == 0) class="foote d-none" @else class="foote" @endif
+                                    (!$user['profile']['requested_commercial_plan_id'] && $user['profile']['is_direct_debit'] == 0)) class="foote d-none" @else class="foote" @endif
                                 style="border-top: 2px solid black;  text-align: center; margin-bottom: -10px; margin-left: -10px; margin-right: -10px;">
                                 <button type="button" class="btn btn-dark round btn-min-width mb-1 mt-1"
                                     onclick="window.location.href=`{{ route('vender.profile.submit') }}`">SUBMIT
@@ -214,6 +218,9 @@ style="border-radius: 7px;border: 2px solid black;padding: 10px;" @endif>
                                     </span>
                                 </div>
                                 <p class="mt-1"><strong>Thank you for submitting the required information.</strong></p>
+                                @if ($user->profile?->requested_commercial_plan_id && $user->application_status === 'IN_REVIEW')
+                                    <p>Payment method: {{ $user->profile->commercial_card_verified_at ? 'Verified' : 'Not verified' }} · Subscription: Not activated · Billing: No payment due yet</p>
+                                @endif
                                 <p>We have received all the required information. Our team is reviewing your submission, and
                                     we will
                                     be in touch
@@ -531,7 +538,7 @@ style="border-radius: 7px;border: 2px solid black;padding: 10px;" @endif>
                                                 <h6 class="mb-0">Product Name</h6>
                                             </div>
                                             <div class="col-12 col-sm-7 text-secondary">
-                                                {{ $user['profile']['product_name'] }}
+                                                {{ $user->profile?->requestedCommercialPlan?->products->pluck('name')->join(', ') ?: ($user['profile']['product_name'] ?? 'N/A') }}
                                             </div>
                                         </div>
                                         <hr>
@@ -540,7 +547,7 @@ style="border-radius: 7px;border: 2px solid black;padding: 10px;" @endif>
                                                 <h6 class="mb-0">Package Name</h6>
                                             </div>
                                             <div class="col-12 col-sm-7 text-secondary">
-                                                {{ $user['profile']['package']['name'] ?? 'N/A' }}
+                                                {{ $user->profile?->requestedCommercialPlan?->name ?? $user['profile']['package']['name'] ?? 'N/A' }}
                                             </div>
                                         </div>
                                     </div>

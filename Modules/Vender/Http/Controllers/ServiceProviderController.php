@@ -54,6 +54,7 @@ class ServiceProviderController extends Controller
         }
 
         $trading_units = TradingUnit::where('vender_id', $vender_id)->get();
+        $tradeUnitChargeWarning = $this->tradeUnitChargeWarning((int) $vender_id);
 
         return view('vender::service_provider.trading_unit.index', get_defined_vars());
     }
@@ -64,9 +65,39 @@ class ServiceProviderController extends Controller
         $vender_id=$user['vender_id']==0?$user['id']:$user['vender_id'];
         $trading_names = TradingName::where('vender_id', $vender_id)->where('is_change',0)->get();
         $sites = VenderAddress::where('vender_id', $user['id'])->get();
+        $tradeUnitChargeWarning = $this->tradeUnitChargeWarning((int) $vender_id);
 
 
         return view('vender::service_provider.trading_unit.add', get_defined_vars());
+    }
+
+    private function tradeUnitChargeWarning(int $venderId): ?array
+    {
+        $subscription = app(\App\Services\Commercial\EntitlementService::class)->currentSubscription($venderId);
+        if ($subscription) {
+            $summary = app(\App\Services\Commercial\TradeUnitCapacityService::class)->summary($subscription);
+            $active = (int) ($summary['active'] ?? 0);
+            $included = (int) ($summary['included'] ?? 1);
+            $unitPriceMinor = $summary['unit_price_minor'] ?? null;
+            $currency = strtoupper((string) ($subscription->currency ?: 'GBP'));
+        } else {
+            $active = TradingUnit::where('vender_id', $venderId)->whereRaw("UPPER(status) = 'ACTIVE'")->count();
+            $included = 1;
+            $unitPriceMinor = null;
+            $currency = 'GBP';
+        }
+
+        if ($active < $included) {
+            return null;
+        }
+
+        $symbol = $currency === 'GBP' ? '£' : $currency . ' ';
+
+        return [
+            'active' => $active,
+            'included' => $included,
+            'unit_price_formatted' => $unitPriceMinor !== null ? $symbol . number_format(((int) $unitPriceMinor) / 100, 2) : null,
+        ];
     }
     public function tradingUnitEdit($id)
     {
@@ -436,33 +467,13 @@ class ServiceProviderController extends Controller
 
     public function tradingUnitActive($id)
     {
-
-        $user = auth()->user();
-
-
-        $trading_unit = TradingUnit::find($id)->update([
-
-            'status' => 'ACTIVE'
-
-        ]);
-
-
-        return  redirect()->back();
+        app(\App\Services\Commercial\TradeUnitCapacityService::class)->setCommercialStatus(auth()->user(), (int) $id, true);
+        return back();
     }
     public function tradingUnitInActive($id)
     {
-
-        $user = auth()->user();
-
-
-        $trading_unit = TradingUnit::find($id)->update([
-
-            'status' => 'INACTIVE'
-
-        ]);
-
-
-        return  redirect()->back();
+        app(\App\Services\Commercial\TradeUnitCapacityService::class)->setCommercialStatus(auth()->user(), (int) $id, false);
+        return back();
     }
     public function tradingUnitOnLine($id)
     {

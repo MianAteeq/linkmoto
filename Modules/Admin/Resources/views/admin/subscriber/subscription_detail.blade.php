@@ -170,7 +170,7 @@
                             <img src="/box.png" style="width: 22px;margin-top: -5px;">
                         </div>
                         <div style="float: left; width: 90%;">
-                            <span>Motonos Service Provider App ({{ $invoice['plan']['name'] }})</span>
+                            <span>Motonos Service Provider App ({{ $invoice['plan']['name'] ?? 'N/A' }})</span>
                         </div>
 
 
@@ -232,7 +232,7 @@
                                         <h6 class="mb-0">Subscription type</h6>
                                     </div>
                                     <div class="col-sm-7 text-secondary">
-                                        {{ $invoice['plan']['time'] }} rolling
+                                        {{ $invoice['price']['interval'] ?? $invoice['plan']['time'] ?? 'monthly' }} rolling
                                     </div>
                                 </div>
                                 <hr>
@@ -242,7 +242,8 @@
                                         <h6 class="mb-0">Start Date</h6>
                                     </div>
                                     <div class="col-sm-7 text-secondary">
-                                        {{ \Carbon\Carbon::parse($invoice['start_at'])->format('d/m/Y') }}
+                                        @php $startVal = $invoice['starts_at'] ?? $invoice['current_period_start'] ?? $invoice['start_at'] ?? null; @endphp
+                                        {{ $startVal ? \Carbon\Carbon::parse($startVal)->format('d/m/Y') : '—' }}
                                     </div>
                                 </div>
                                 <hr>
@@ -251,7 +252,8 @@
                                         <h6 class="mb-0">End Date</h6>
                                     </div>
                                     <div class="col-sm-7 text-secondary">
-                                        {{ \Carbon\Carbon::parse($invoice['end_at'])->format('d/m/Y') }}
+                                        @php $endVal = $invoice['current_period_end'] ?? $invoice['ends_at'] ?? $invoice['end_at'] ?? null; @endphp
+                                        {{ $endVal ? \Carbon\Carbon::parse($endVal)->format('d/m/Y') : '—' }}
                                     </div>
                                 </div>
                                 <hr>
@@ -278,7 +280,7 @@
                                         <h6 class="mb-0">Plan</h6>
                                     </div>
                                     <div class="col-sm-7 text-secondary">
-                                        {{ $invoice['plan']['name'] }}
+                                        {{ $invoice['plan']['name'] ?? 'N/A' }}
                                     </div>
                                 </div>
 

@@ -62,6 +62,8 @@ class QuotationController extends Controller
         }
 
         $tradingUnit = TradingUnit::findOrFail($request->integer('provider_id'));
+        abort_unless(app(\App\Services\Commercial\EntitlementService::class)->canAcceptHubRequests((int) $tradingUnit->vender_id),
+            403, 'This provider does not accept quote requests through Hub.');
 
         try {
             $quotation = DB::transaction(function () use ($request, $client, $vehicle, $tradingUnit) {
@@ -177,6 +179,9 @@ class QuotationController extends Controller
 
 
             $vender_id = TradingUnit::find($request['trading_id'])->vender_id;
+            if (!app(\App\Services\Commercial\EntitlementService::class)->canAcceptHubRequests((int) $vender_id)) {
+                return response()->json(['status' => false, 'message' => 'This provider does not accept quote requests through Hub.'], 403);
+            }
             $latestOrderContact = ContactDetail::orderBy('created_at', 'DESC')->first();
             // return 'BKG-SVP' . str_pad($latestOrder->id? $latestOrder->id+1 :0 + 1, 8, "0", STR_PAD_LEFT);
             $contact_detail=ContactDetail::where('hub_id',$request->user()->id)->where('vender_id',$vender_id)->first();

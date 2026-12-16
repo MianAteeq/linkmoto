@@ -177,6 +177,12 @@ table.dataTable tfoot th, table.dataTable tfoot td {
 
 
                         @foreach ($subscriptions as $account)
+                           @php
+                               $startDate = $account['starts_at'] ?? $account['current_period_start'] ?? $account['start_at'] ?? null;
+                               $endDate = $account['current_period_end'] ?? $account['ends_at'] ?? $account['end_at'] ?? null;
+                               $isActive = in_array($account['access_status'] ?? 'active', ['active', 'trialing'], true)
+                                   && (!$endDate || \Carbon\Carbon::now()->lte(\Carbon\Carbon::parse($endDate)));
+                           @endphp
                            <tr>
                                <td>{{$loop->iteration}}</td>
                                <td>{{$account['user']['name']??''}} {{$account['user']['last_name']??''}} <br>
@@ -184,15 +190,10 @@ table.dataTable tfoot th, table.dataTable tfoot td {
                             </td>
                                <td>Service Provider App</td>
                                <td>{{$account['plan']['name']??'N/A'}}</td>
-                               <td>{{\Carbon\Carbon::parse($account['start_at'])->format('d/m/Y')}}  </td>
-                               <td>{{\Carbon\Carbon::parse($account['end_at'])->format('d/m/Y')}}  </td>
+                               <td>{{$startDate ? \Carbon\Carbon::parse($startDate)->format('d/m/Y') : '—'}}</td>
+                               <td>{{$endDate ? \Carbon\Carbon::parse($endDate)->format('d/m/Y') : '—'}}</td>
 
-                               @if(\Carbon\Carbon::now()>\Carbon\Carbon::parse($account['end_at']))
-                               <td>InActive</td>
-                               @else
-                               <td>Active</td>
-
-                               @endif
+                               <td>{{ $isActive ? 'Active' : 'InActive' }}</td>
                                <td><a href="{{route('admin.subscription.detail',$account['id'])}}"><i class="ft-eye"></i></a></td>
                            </tr>
 

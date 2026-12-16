@@ -2,6 +2,8 @@
 
 namespace Modules\ClientHub\Http\Controllers;
 
+use App\Models\Commercial\BusinessSubscription;
+use App\Services\Commercial\EntitlementService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -33,17 +35,17 @@ class ProviderDiscoveryController extends Controller
 
     private function approved(): Builder
     {
-        // Match the existing approved-vendor discovery rules, including one unit per vendor.
+        // Return all active/approved trading units belonging to approved vendors with active hub_listing access.
         return TradingUnit::query()->whereIn('trading_units.status', ['ACTIVE', 'Active', 'active', 'APPROVED', 'approved'])
             ->whereHas('vender', function (Builder $vendor) {
                 $vendor->where(function (Builder $status) {
                     $status->whereIn('status', ['ACTIVE', 'ACCEPTED', 'active', 'accepted', 'APPROVED', 'approved'])
                         ->orWhereIn('application_status', ['ACCEPTED', 'approved', 'APPROVED']);
-                });
-            })->whereIn('trading_units.id', function ($latest) {
-                $latest->selectRaw('MAX(id)')->from('trading_units')
-                    ->whereIn('status', ['ACTIVE', 'Active', 'active', 'APPROVED', 'approved'])
-                    ->whereNotNull('vender_id')->groupBy('vender_id');
+                })->whereIn('users.id', BusinessSubscription::query()->currentMotonosAccess()
+                    ->whereHas('plan.products', fn (Builder $product) => $product
+                        ->where('commercial_products.code', 'hub_listing')
+                        ->where('commercial_products.active', true))
+                    ->select('business_id'));
             })->with(['vender.profile', 'trading_name', 'site', 'job_types.job_type', 'product_offers']);
     }
 
@@ -64,10 +66,17 @@ class ProviderDiscoveryController extends Controller
         $query = $this->approved()->select('trading_units.*');
         $client = $request->user('sanctum');
         $linked = $client instanceof Client ? LinkVender::where('hub_id', $client->id)->pluck('vender_id')->all() : [];
+        $hubVenders = app(EntitlementService::class)->businessIdsAcceptingHubRequests();
         if (in_array('hub-connect', $input['filterIds'] ?? [], true)) {
-            // Apply account-scoped links before pagination and the other filters.
-            $query->where(function (Builder $match) use ($linked) {
-                $match->whereIn('trading_units.id', $linked)->orWhereIn('trading_units.vender_id', $linked);
+            // Hub Connect is the vendor's paid product (hub_listing + hub_connect), so the
+            // chip lists providers that can take Hub transactions, plus anything this
+            // account linked in case a plan lapsed. Applied before pagination.
+            $query->where(function (Builder $match) use ($hubVenders, $linked) {
+                $match->whereIn('trading_units.vender_id', $hubVenders);
+                if ($linked) {
+                    $match->orWhereIn('trading_units.id', $linked)
+                        ->orWhereIn('trading_units.vender_id', $linked);
+                }
             });
         }
         $postcode = strtoupper(str_replace(' ', '', trim($input['postcode'] ?? '')));
@@ -123,7 +132,12 @@ class ProviderDiscoveryController extends Controller
         if ($operationTypes) {
             $query->where(function (Builder $match) use ($operationTypes) {
                 foreach (array_unique($operationTypes) as $operation) {
-                    $match->orWhere('trading_units.operation_type', 'like', '%' . $operation . '%');
+                    // Vendors that serve both ways are stored as 'Both', so that value
+                    // has to satisfy either operation filter instead of matching neither.
+                    $match->orWhere(function (Builder $capability) use ($operation) {
+                        $capability->where('trading_units.operation_type', 'like', '%' . $operation . '%')
+                            ->orWhereRaw("LOWER(TRIM(COALESCE(trading_units.operation_type, ''))) = 'both'");
+                    });
                 }
             });
         }
@@ -144,7 +158,7 @@ class ProviderDiscoveryController extends Controller
         }
         $page = $query->orderByDesc('trading_units.id')->paginate(20, ['*'], 'page', $input['page'] ?? 1);
         return response()->json(['status' => true,
-            'providers' => $page->getCollection()->map(fn ($unit) => $this->card($unit, $linked))->values(),
+            'providers' => $page->getCollection()->map(fn ($unit) => $this->card($unit, $linked, $hubVenders))->values(),
             'nextPage' => $page->hasMorePages() ? $page->currentPage() + 1 : null,
         ])->header('Cache-Control', 'private, no-store');
     }
@@ -196,11 +210,12 @@ class ProviderDiscoveryController extends Controller
             ->where('saved.client_id', $client->id);
         $this->withDistance($query, $input);
         $linked = LinkVender::where('hub_id', $client->id)->pluck('vender_id')->all();
+        $hubVenders = app(EntitlementService::class)->businessIdsAcceptingHubRequests();
         $postcode = strtoupper(preg_replace('/\s+/', '', $input['postcode'] ?? ''));
         // A saved mobile provider remains saved when the client changes location.
         $favorites = $query->orderByDesc('saved.created_at')->orderByDesc('saved.id')->get()
-            ->map(function ($unit) use ($linked, $postcode) {
-                $card = $this->card($unit, $linked);
+            ->map(function ($unit) use ($linked, $hubVenders, $postcode) {
+                $card = $this->card($unit, $linked, $hubVenders);
                 $card['isFavorite'] = true;
                 if (stripos($unit->operation_type ?? '', 'Mobile') !== false &&
                     ($postcode === '' || $postcode !== strtoupper(preg_replace('/\s+/', '', $unit->postcode ?? '')))) {
@@ -246,15 +261,17 @@ class ProviderDiscoveryController extends Controller
         ])->header('Cache-Control', 'private, no-store');
     }
 
-    private function card(TradingUnit $unit, array $linked): array
+    private function card(TradingUnit $unit, array $linked, array $hubVenders = []): array
     {
         $company = trim($unit->vender->profile->company_name ?? '');
         $trading = trim($unit->trading_name->name ?? '');
         $name = $trading ?: ($company ?: $unit->name);
         if ((int) $unit->trading_template === 1) $name = $company ?: $name;
         elseif ((int) $unit->trading_template === 2 && $company && $trading) $name = "$company Trading as $trading";
-        $mobile = stripos($unit->operation_type ?? '', 'Mobile') !== false;
-        $onsite = stripos($unit->operation_type ?? '', 'On-site') !== false;
+        $operation = strtolower(trim($unit->operation_type ?? ''));
+        $mobile = str_contains($operation, 'mobile');
+        // 'Both' units keep a physical site, so they still publish their address.
+        $onsite = str_contains($operation, 'on-site') || $operation === 'both';
         $distance = $unit->discovery_distance;
         $coverage = $mobile
             ? 'Serves your area'
@@ -269,6 +286,7 @@ class ProviderDiscoveryController extends Controller
             'id' => (string) $unit->id, 'name' => $name,
             'truId' => $unit->tru_id ?: 'TRU' . str_pad((string) $unit->id, 6, '0', STR_PAD_LEFT),
             'isFavorite' => false, 'isLinked' => in_array($unit->id, $linked) || in_array($unit->vender_id, $linked),
+            'canAcceptHubRequests' => in_array((int) $unit->vender_id, $hubVenders, true),
             'serviceType' => $unit->operation_type ?: '', 'distanceOrCoverage' => trim($coverage),
             'isCoverageItalic' => $mobile, 'address' => $address,
             'ratings' => [], 'services' => implode(' • ', array_slice($services, 0, 2)),
@@ -310,6 +328,7 @@ class ProviderDiscoveryController extends Controller
         $profile = [
             'id' => $card['id'], 'name' => $card['name'], 'truId' => $card['truId'], 'isFavorite' => false,
             'isLinked' => $card['isLinked'],
+            'canAcceptHubRequests' => app(EntitlementService::class)->canAcceptHubRequests((int) $unit->vender_id),
             'location' => ['serviceType' => $card['serviceType'], 'distanceDisplay' => '', 'address' => $card['address'] ?? trim("{$unit->city} {$unit->postcode}"),
                 'latitude' => is_numeric($unit->lat ?? $unit->site->lat ?? null) ? (float) ($unit->lat ?? $unit->site->lat) : null,
                 'longitude' => is_numeric($unit->long ?? $unit->site->long ?? null) ? (float) ($unit->long ?? $unit->site->long) : null],

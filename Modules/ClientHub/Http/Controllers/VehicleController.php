@@ -110,7 +110,9 @@ class VehicleController extends Controller
                 ?? DvsaMotHistoryService::findOrCreateTransmission($request->input('transmissionType', $request->input('transmission_type')));
 
             $vinNumber = $request->input('vin_number', $request->input('vin', ''));
-            $year = $request->input('year', date('Y'));
+            // A cleared year arrives as an empty string, which is not a usable
+            // value for the NOT NULL year column; fall back to the current year.
+            $year = $request->filled('year') ? $request->input('year') : date('Y');
             $vehicleNo = $request->input('vehicle_no', 'VEH-HUB' . str_pad((string)$clientId, 7, '0', STR_PAD_LEFT) . '-' . str_pad((string)rand(1, 999999), 6, '0', STR_PAD_LEFT));
 
             $isOneTimeBooking = $request->boolean('one_time_booking');

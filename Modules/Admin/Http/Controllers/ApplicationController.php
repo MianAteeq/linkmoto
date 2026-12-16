@@ -288,6 +288,7 @@ class ApplicationController extends Controller
 
 
         $user = User::find($id);
+        $billingReview = $this->commercialBillingReview($user);
 
         return view('admin::admin.registration.application.subscription', get_defined_vars());
     }
@@ -296,8 +297,26 @@ class ApplicationController extends Controller
 
 
         $user = User::find($id);
+        $billingReview = $this->commercialBillingReview($user);
 
         return view('admin::admin.registration.application.subscription_verify', get_defined_vars());
+    }
+
+    private function commercialBillingReview(?User $user): ?array
+    {
+        if (!$user?->profile?->requested_commercial_plan_id) {
+            return null;
+        }
+        $agreement = DB::table('commercial_billing_agreements')->where('business_id', $user->id)->latest('id')->first();
+        $subscription = \App\Models\Commercial\BusinessSubscription::where('business_id', $user->id)
+            ->where('product_area', 'motonos')->latest('id')->first();
+        return [
+            'terms' => $agreement ? json_decode($agreement->terms, true) : null,
+            'accepted_at' => $agreement?->accepted_at,
+            'subscription' => $subscription,
+            'invoice' => $subscription ? DB::table('commercial_subscription_invoices')
+                ->where('business_subscription_id', $subscription->id)->latest('id')->first() : null,
+        ];
     }
     public function SubscriptionVerify($id)
     {
@@ -364,10 +383,25 @@ class ApplicationController extends Controller
 
     public function applicationAccept($id,Request $request)
     {
-
-
-
-        $user = User::with('profile')->find($id);
+        $user = DB::transaction(function () use ($id, $request) {
+        $user = User::with('profile')->lockForUpdate()->findOrFail($id);
+        if ($user->application_status === 'ACCEPTED') {
+            return back()->with('success', 'This application is already approved.');
+        }
+        if ($user->profile?->requested_commercial_plan_id && $user->application_status !== 'IN_REVIEW') {
+            return back()->with('error', 'The Business must submit its application for review before approval.');
+        }
+        if ($user->profile?->requested_commercial_plan_id &&
+            (!$user->profile->commercial_card_verified_at || !$user->profile->is_term
+                || !$user->profile->is_sub || !$user->profile->is_privacy_policy)) {
+            return back()->with('error', 'The Business must verify its card and accept the agreements before approval.');
+        }
+        if ($user->profile?->requested_commercial_plan_id
+            && !app(\App\Services\Commercial\StripeBilling::class)->hasAcceptedTerms($user)) {
+            $user->profile->forceFill(['step' => 9.2, 'edit_step' => 0, 'is_sub' => 0])->save();
+            $user->update(['application_status' => 'Request for Info', 'note' => 'Review and accept the updated billing terms, then resubmit.']);
+            return back()->with('error', 'The plan terms changed. The Business must accept them before approval.');
+        }
 
         $site = VenderAddress::where('vender_id', $id)->first();
 
@@ -585,7 +619,20 @@ class ApplicationController extends Controller
             'status' => 'Verified'
         ]);
 
+        return $user;
+        });
+        if (!$user instanceof User) {
+            return $user;
+        }
 
+        if ($user->profile?->requested_commercial_plan_id && $user->profile->commercial_card_verified_at) {
+            try {
+                app(\App\Services\Commercial\StripeBilling::class)->activateVerifiedSubscription($user);
+            } catch (\Throwable $exception) {
+                report($exception);
+                session()->flash('error', 'Application approved. Stripe activation needs billing review.');
+            }
+        }
 
         Mail::send('email.vendor_status', [
             'user' => $user
@@ -625,10 +672,17 @@ class ApplicationController extends Controller
         // return $request->all();
 
 
-        User::find($id)->update([
+        $user = User::with('profile')->findOrFail($id);
+        $application = User::whereKey($id);
+        if ($user->profile?->requested_commercial_plan_id) {
+            $application->where('application_status', 'IN_REVIEW');
+        }
+        if (!$application->update([
             'application_status' => 'Request for Info',
             'note' => $request->reason
-        ]);
+        ])) {
+            return back()->with('error', 'Only pending applications can be returned for more information.');
+        }
         $user = User::find($id);
         Mail::send('email.vendor_info', [
             'user' => $user,

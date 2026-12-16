@@ -204,13 +204,33 @@
                                     <th>Subscription ID</th>
                                     <th>Product</th>
                                     <th>Plan</th>
-                                    <th>Invoice Date</th>
+                                    <th>Date</th>
                                     <th>Total</th>
                                     <th>Status</th>
                                     <th>Action</th>
                                 </tr>
                             </thead>
                             <tbody>
+                                @foreach ($commercialInvoices as $invoice)
+                                    <tr class="text-center">
+                                        <td>{{ $invoice->number ?? '—' }}</td>
+                                        <td>C-{{ $invoice->business_subscription_id }}</td>
+                                        <td>Motonos</td>
+                                        <td>{{ $invoice->plan_name }}</td>
+                                        <td>{{ $invoice->period_start ? \Illuminate\Support\Carbon::parse($invoice->period_start)->format('d/m/Y') : '—' }}<small class="d-block text-muted">Period start</small></td>
+                                        <td>{{ $invoice->currency }} {{ sprintf('%s%d.%02d', $invoice->total_minor < 0 ? '-' : '', intdiv(abs($invoice->total_minor), 100), abs($invoice->total_minor) % 100) }}</td>
+                                        <td>{{ \Illuminate\Support\Str::headline($invoice->status) }}</td>
+                                        <td>
+                                            <a href="{{ route('vender.commercial.invoice.show', $invoice->id) }}">View</a>
+                                            @if ($invoice->invoice_pdf)
+                                                <a href="{{ route('vender.commercial.invoice.pdf', $invoice->id) }}">PDF</a>
+                                            @endif
+                                            @if ($invoice->status === 'open' && $invoice->remaining_minor > 0 && $invoice->hosted_invoice_url)
+                                                <a href="{{ $invoice->hosted_invoice_url }}" rel="noopener">Pay</a>
+                                            @endif
+                                        </td>
+                                    </tr>
+                                @endforeach
                                 @foreach ($subscriptions as $account)
                                     <tr class="text-center">
                                         <td>{{ $account->number }}</td>

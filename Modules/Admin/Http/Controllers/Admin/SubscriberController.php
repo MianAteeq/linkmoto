@@ -2,6 +2,7 @@
 
 namespace Modules\Admin\Http\Controllers\Admin;
 
+use App\Models\Commercial\BusinessSubscription;
 use App\Models\User;
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
@@ -22,7 +23,7 @@ class SubscriberController extends Controller
     }
     public function index()
     {
-        $subscriptions=PackageSubscription::wherehas('plan')->orderBy('id','desc')->get();
+        $subscriptions=BusinessSubscription::with(['plan', 'user'])->orderBy('id','desc')->get();
         return view('admin::admin.subscriber.index',get_defined_vars());
     }
     public function invoice()
@@ -86,7 +87,7 @@ class SubscriberController extends Controller
 
     public function subscriptionDetail($id)
     {
-        $invoice=PackageSubscription::find($id);
+        $invoice=BusinessSubscription::with(['plan', 'user', 'price'])->find($id) ?? PackageSubscription::find($id);
 
         $stripe = new \Stripe\StripeClient(env('STRIPE_SECRET'));
 
