@@ -328,15 +328,20 @@ class StripeBilling
             }
             $previous = (clone $subscriptions)->where('access_status', 'pending_activation')->latest('id')->first();
             if ($previous) {
-                if ($previous->stripe_checkout_id) {
-                    $session = $stripe->checkout->sessions->retrieve($previous->stripe_checkout_id);
-                    if ($session->status !== 'expired') {
-                        return $previous;
+                $samePlan = $planId === null || (int) $previous->plan_id === $planId;
+                if ($samePlan && $previous->stripe_checkout_id) {
+                    try {
+                        $session = $stripe->checkout->sessions->retrieve($previous->stripe_checkout_id);
+                        if ($session->status !== 'expired') {
+                            return $previous;
+                        }
+                    } catch (\Stripe\Exception\InvalidRequestException $e) {
+                        if ($e->getStripeCode() !== 'resource_missing') {
+                            throw $e;
+                        }
                     }
-                } elseif (now()->lt(Carbon::parse($previous->checkout_expires_at)->subMinutes(30))) {
+                } elseif ($samePlan && now()->lt(Carbon::parse($previous->checkout_expires_at)->subMinutes(30))) {
                     return $previous;
-                } else {
-                    $this->requireCheckout(now()->gt($previous->checkout_expires_at), 'Checkout is already being prepared. Please retry later.');
                 }
                 $previous->update(['access_status' => 'expired']);
             }
@@ -352,12 +357,23 @@ class StripeBilling
                 && ($remotePrice->recurring->interval ?? null) === 'month' && (int) $remotePrice->recurring->interval_count === 1,
                 'The Stripe price differs from the approved catalog.');
             $this->requireCheckout($plan->free_period_months <= 1, 'Only the approved one-calendar-month free period is supported.');
+            if ($owner->stripe_id) {
+                try {
+                    $stripe->customers->retrieve($owner->stripe_id);
+                } catch (\Stripe\Exception\InvalidRequestException $e) {
+                    if ($e->getStripeCode() === 'resource_missing') {
+                        $owner->stripe_id = null;
+                    } else {
+                        throw $e;
+                    }
+                }
+            }
             if (!$owner->stripe_id) {
                 $customer = $stripe->customers->create([
                     'name' => $owner->profile?->company_name ?: $owner->name,
                     'email' => $owner->email,
                     'metadata' => ['business_id' => (string) $owner->id],
-                ], ['idempotency_key' => 'motonos-business-customer-' . $owner->id]);
+                ], ['idempotency_key' => 'motonos-business-customer-' . $owner->id . '-' . substr(md5($stripe->getApiKey()), 0, 8)]);
                 $owner->stripe_id = $customer->id;
                 $owner->save();
             }
