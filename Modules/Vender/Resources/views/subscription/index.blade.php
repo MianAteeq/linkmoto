@@ -221,7 +221,12 @@
             </div>
 
             <div class="subscription-list">
-                <h3>Subscriptions</h3>
+                <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 2px solid #000; padding: 12px 16px; gap: 10px; flex-wrap: wrap;">
+                    <h3 style="border-bottom: 0; padding: 0; margin: 0;">Subscriptions</h3>
+                    @if ($canManageCommercialBilling && $commercialSubscriptions->isNotEmpty())
+                        <a href="{{ route('vender.commercial.plans') }}" class="btn btn-dark round btn-sm">Change plan</a>
+                    @endif
+                </div>
                 <div class="subscription-body">
                     <label for="myInputTextField" class="sr-only">Search subscriptions</label>
                     <input type="search" class="form-control subscription-search mb-2" id="myInputTextField"
@@ -274,7 +279,8 @@
                                         </td>
                                         <td class="align-middle">
                                             @if ($canManageCommercialBilling)
-                                                <a href="{{ route('vender.commercial.billing') }}">Billing</a>
+                                                <a href="{{ route('vender.commercial.billing') }}" class="mr-1">Billing</a>
+                                                <a href="{{ route('vender.commercial.plans') }}" style="color: #ff6600; font-weight: 600;">Change plan</a>
                                             @else
                                                 —
                                             @endif
