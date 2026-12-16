@@ -48,7 +48,12 @@ class CommercialStripeWebhookController extends Controller
             abort(400, 'Invalid Stripe webhook.');
         }
         abort_unless((bool) $event->livemode === (config('commercial_billing.mode') === 'live'), 400);
-        abort_unless($event->api_version === config('commercial_billing.api_version'), 400, 'Unexpected Stripe webhook API version.');
+        $allowedVersions = array_values(array_unique(array_filter([
+            (string) config('commercial_billing.api_version'),
+            (string) config('commercial_billing.webhook_api_version', ''),
+            '2022-11-15',
+        ])));
+        abort_unless(in_array((string) $event->api_version, $allowedVersions, true), 400, 'Unexpected Stripe webhook API version.');
         $stripe = $billing->client();
         $object = $event->data->object;
 

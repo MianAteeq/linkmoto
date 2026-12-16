@@ -24,7 +24,8 @@ return [
     ],
     'tax_notice' => env('COMMERCIAL_BILLING_TAX_NOTICE'),
     'hub_booking_fee_vat_bps' => env('COMMERCIAL_HUB_BOOKING_FEE_VAT_BPS'),
-    'api_version' => '2024-06-20',
+    'api_version' => env('COMMERCIAL_BILLING_API_VERSION', '2024-06-20'),
+    'webhook_api_version' => env('COMMERCIAL_BILLING_WEBHOOK_API_VERSION'),
     /*
      * Phase 7 (invoicing, VAT and financial adjustments) feature gates. Every gate defaults to
      * false so a deployment keeps the previous behaviour until the related commercial and tax
