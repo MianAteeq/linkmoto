@@ -11,6 +11,7 @@ use Illuminate\Routing\Controller;
 use Modules\Vender\Entities\Invoice;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Modules\Vender\Entities\Booking;
 use Modules\Vender\Entities\BookingTransaction;
@@ -1223,7 +1224,7 @@ class InvoiceController extends Controller
         $payNo = 'PAY-SVP' . str_pad((string) $venderId, 5, '0', STR_PAD_LEFT)
             . '-' . str_pad((string) ($lastPay ? $lastPay->id + 1 : 1), 5, '0', STR_PAD_LEFT);
 
-        $tx = BookingTransaction::create([
+        $txAttrs = [
             'vender_id' => $venderId,
             'pay_no' => $payNo,
             'invoice_id' => $invoice->id,
@@ -1232,7 +1233,13 @@ class InvoiceController extends Controller
             'payment_method' => 'Payment Link',
             'amount' => $amount,
             'payment_ref' => '',
-        ]);
+        ];
+        if (Schema::hasColumn('booking_transactions', 'payment_link_url')) {
+            $txAttrs['payment_link_url'] = (string) $session->url;
+            $txAttrs['stripe_session_id'] = (string) $session->id;
+            $txAttrs['payment_link_status'] = 'Awaiting Payment';
+        }
+        $tx = BookingTransaction::create($txAttrs);
 
         $truPayNo = 'PAY-TRU' . str_pad((string) $tradingId, 5, '0', STR_PAD_LEFT)
             . '-' . str_pad((string) $tx->id, 5, '0', STR_PAD_LEFT);
@@ -1711,16 +1718,13 @@ class InvoiceController extends Controller
             $connectAccountForSync = null;
             $stripeForSync = null;
             foreach ($transactions as $t) {
-                $metaLog = $metaLogsByTxId->get($t->id);
-                if (!$metaLog) {
-                    continue;
-                }
-                $decoded = json_decode((string) $metaLog->event_detail, true);
+                $decoded = $metaLog ? json_decode((string) $metaLog->event_detail, true) : [];
                 if (!is_array($decoded)) {
-                    continue;
+                    $decoded = [];
                 }
-                $sessionId = $sessionLogsByTxId->get($t->id)?->event_detail ?: ($decoded['session_id'] ?? null);
-                if (($decoded['link_status'] ?? '') === 'Awaiting Payment' && !empty($sessionId)) {
+                $currentLinkStatus = $t->payment_link_status ?? ($decoded['link_status'] ?? '');
+                $sessionId = $t->stripe_session_id ?: ($sessionLogsByTxId->get($t->id)?->event_detail ?: ($decoded['session_id'] ?? null));
+                if ($currentLinkStatus === 'Awaiting Payment' && !empty($sessionId)) {
                     try {
                         if ($connectAccountForSync === null) {
                             $connectAccountForSync = $this->resolveConnectAccount($venderId);
@@ -1737,13 +1741,32 @@ class InvoiceController extends Controller
                             if (($session->payment_status ?? '') === 'paid') {
                                 $decoded['link_status'] = 'Paid';
                                 $t->payment_ref = (string) ($session->payment_intent ?: $session->id);
+                                if (Schema::hasColumn('booking_transactions', 'payment_link_status')) {
+                                    $t->payment_link_status = 'Paid';
+                                }
                                 $t->save();
-                                $metaLog->event_detail = json_encode($decoded);
-                                $metaLog->save();
+                                if ($metaLog) {
+                                    $metaLog->event_detail = $this->encodeSafeMeta($decoded);
+                                    $metaLog->save();
+                                }
+                                if (!empty($decoded['deposit_id']) && Schema::hasColumn('deposits', 'payment_link_status')) {
+                                    \Modules\Vender\Entities\Deposit::where('id', (int) $decoded['deposit_id'])
+                                        ->update(['payment_link_status' => 'Paid']);
+                                }
                             } elseif (($session->status ?? '') === 'expired') {
                                 $decoded['link_status'] = 'Cancelled';
-                                $metaLog->event_detail = json_encode($decoded);
-                                $metaLog->save();
+                                if (Schema::hasColumn('booking_transactions', 'payment_link_status')) {
+                                    $t->payment_link_status = 'Cancelled';
+                                    $t->save();
+                                }
+                                if ($metaLog) {
+                                    $metaLog->event_detail = $this->encodeSafeMeta($decoded);
+                                    $metaLog->save();
+                                }
+                                if (!empty($decoded['deposit_id']) && Schema::hasColumn('deposits', 'payment_link_status')) {
+                                    \Modules\Vender\Entities\Deposit::where('id', (int) $decoded['deposit_id'])
+                                        ->update(['payment_link_status' => 'Cancelled']);
+                                }
                             }
                         }
                     } catch (\Throwable $e) {
@@ -1810,10 +1833,12 @@ class InvoiceController extends Controller
                     }
                 }
 
-                $linkUrl = $meta['link_url'] ?? null;
+                $linkUrl = $tx->payment_link_url ?: ($meta['link_url'] ?? null);
                 if (!$linkUrl && ($urlChunks = $linkUrlLogsByTxId->get($tx->id))) {
                     $linkUrl = $urlChunks->pluck('event_detail')->implode('');
                 }
+                $linkStatus = $tx->payment_link_status ?: ($meta['link_status'] ?? null);
+                $sessionIdVal = $tx->stripe_session_id ?: ($meta['session_id'] ?? null);
 
                 $invObj = null;
                 if ($tx->invoice) {
@@ -1862,8 +1887,8 @@ class InvoiceController extends Controller
                     'refund_status' => $refundStatus,
                     'refunded_amount' => $refundedAmount,
                     'link_url' => $linkUrl ?: null,
-                    'session_id' => $meta['session_id'] ?? null,
-                    'link_status' => $meta['link_status'] ?? null,
+                    'session_id' => $sessionIdVal,
+                    'link_status' => $linkStatus,
                     'contact_name' => $meta['contact_name'] ?? null,
                     'contact_number' => $meta['contact_number'] ?? null,
                     'vehicle_vrm' => $meta['vehicle_vrm'] ?? null,
@@ -2465,7 +2490,7 @@ class InvoiceController extends Controller
         $payNo = 'PAY-SVP' . str_pad((string) $venderId, 5, '0', STR_PAD_LEFT)
             . '-' . str_pad((string) ($lastPay ? $lastPay->id + 1 : 1), 5, '0', STR_PAD_LEFT);
 
-        $tx = BookingTransaction::create([
+        $txAttrs = [
             'vender_id' => $venderId,
             'pay_no' => $payNo,
             'invoice_id' => null,
@@ -2474,19 +2499,31 @@ class InvoiceController extends Controller
             'payment_method' => 'Payment Link',
             'amount' => $amount,
             'payment_ref' => '',
-        ]);
+        ];
+        if (Schema::hasColumn('booking_transactions', 'payment_link_url')) {
+            $txAttrs['payment_link_url'] = (string) $session->url;
+            $txAttrs['stripe_session_id'] = (string) $session->id;
+            $txAttrs['payment_link_status'] = 'Awaiting Payment';
+        }
+        $tx = BookingTransaction::create($txAttrs);
 
         $createdDeposit = null;
         if ($isDeposit && $request->filled('booking_id')) {
             try {
-                $createdDeposit = \Modules\Vender\Entities\Deposit::create([
+                $depAttrs = [
                     'booking_id' => $request->integer('booking_id'),
                     'contact_id' => $request->input('contact_id'),
                     'amount' => $amount,
                     'payment_method' => 'Payment Link',
                     'deposit_date' => $paymentDate,
                     'note' => $reason,
-                ]);
+                ];
+                if (Schema::hasColumn('deposits', 'payment_link_url')) {
+                    $depAttrs['payment_link_url'] = (string) $session->url;
+                    $depAttrs['stripe_session_id'] = (string) $session->id;
+                    $depAttrs['payment_link_status'] = 'Awaiting Payment';
+                }
+                $createdDeposit = \Modules\Vender\Entities\Deposit::create($depAttrs);
             } catch (\Throwable $e) {
                 InLog::warning('Deposit mirror create skipped: ' . $e->getMessage());
             }
@@ -2625,7 +2662,7 @@ class InvoiceController extends Controller
         $metaLog = Log::where('type', 'PaymentMeta')->where('type_id', $tx->id)->first();
         $meta = $metaLog ? (json_decode((string) $metaLog->event_detail, true) ?: []) : [];
         $sessionLog = Log::where('type', 'PaymentSession')->where('type_id', $tx->id)->first();
-        $sessionId = $sessionLog?->event_detail ?: ($meta['session_id'] ?? null);
+        $sessionId = $tx->stripe_session_id ?: ($sessionLog?->event_detail ?: ($meta['session_id'] ?? null));
 
         if ($sessionId) {
             $connectAccount = $this->resolveConnectAccount($venderId);
@@ -2644,6 +2681,14 @@ class InvoiceController extends Controller
         }
 
         $meta['link_status'] = 'Cancelled';
+        if (Schema::hasColumn('booking_transactions', 'payment_link_status')) {
+            $tx->payment_link_status = 'Cancelled';
+            $tx->save();
+        }
+        if (!empty($meta['deposit_id']) && Schema::hasColumn('deposits', 'payment_link_status')) {
+            \Modules\Vender\Entities\Deposit::where('id', (int) $meta['deposit_id'])
+                ->update(['payment_link_status' => 'Cancelled']);
+        }
         if ($metaLog) {
             $metaLog->event_detail = json_encode($meta);
             $metaLog->save();
@@ -2704,7 +2749,7 @@ class InvoiceController extends Controller
 
         $metaLog = Log::where('type', 'PaymentMeta')->where('type_id', $tx->id)->first();
         $meta = $metaLog ? (json_decode((string) $metaLog->event_detail, true) ?: []) : [];
-        $linkUrl = (string) ($meta['link_url'] ?? '');
+        $linkUrl = (string) ($tx->payment_link_url ?: ($meta['link_url'] ?? ''));
         if ($linkUrl === '') {
             $linkUrl = Log::where('type', 'PaymentLinkUrl')
                 ->where('type_id', $tx->id)

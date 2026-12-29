@@ -39,6 +39,9 @@ class Deposit extends Model
 
     public function getLinkStatusAttribute()
     {
+        if (!empty($this->attributes['payment_link_status'])) {
+            return $this->attributes['payment_link_status'];
+        }
         $metaLog = $this->resolvePaymentMetaLog();
         if (!$metaLog) {
             return null;
@@ -49,6 +52,9 @@ class Deposit extends Model
 
     public function getLinkUrlAttribute()
     {
+        if (!empty($this->attributes['payment_link_url'])) {
+            return $this->attributes['payment_link_url'];
+        }
         $metaLog = $this->resolvePaymentMetaLog();
         if (!$metaLog || !$metaLog->type_id) {
             return null;
