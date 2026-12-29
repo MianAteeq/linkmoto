@@ -2086,7 +2086,7 @@ class InvoiceController extends Controller
             : \Carbon\Carbon::now()->toDateString();
 
         $stripe = app(\App\Services\Commercial\StripeConnect::class)->client();
-        $session = $stripe->checkout->sessions->create([
+        $sessionPayload = [
             'mode' => 'payment',
             'line_items' => [[
                 'price_data' => [
@@ -2104,10 +2104,13 @@ class InvoiceController extends Controller
                     'channel' => 'payment_link',
                 ],
             ],
-            'customer_email' => $customerEmail !== '' ? $customerEmail : null,
             'success_url' => route('vender.invoice.payment-link.complete') . '?session_id={CHECKOUT_SESSION_ID}&account_id=' . urlencode($connectAccount->stripe_account_id),
             'cancel_url' => route('vender.invoice.payment-link.cancel'),
-        ], ['stripe_account' => $connectAccount->stripe_account_id]);
+        ];
+        if ($customerEmail !== '') {
+            $sessionPayload['customer_email'] = $customerEmail;
+        }
+        $session = $stripe->checkout->sessions->create($sessionPayload, ['stripe_account' => $connectAccount->stripe_account_id]);
 
         $lastPay = BookingTransaction::orderByDesc('id')->first();
         $payNo = 'PAY-SVP' . str_pad((string) $venderId, 5, '0', STR_PAD_LEFT)
