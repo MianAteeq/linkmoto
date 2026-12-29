@@ -2477,6 +2477,7 @@ class InvoiceController extends Controller
             'reason' => $reason,
             'session_id' => (string) $session->id,
             'link_status' => 'Awaiting Payment',
+            'deposit_id' => $createdDeposit?->id,
             'quote_id' => $request->filled('booking_id') ? $request->integer('booking_id') : null,
             'quote_no' => trim((string) ($request->input('quote_no') ?? '')),
             'quote_price' => $request->filled('quote_price') ? round((float) $request->input('quote_price'), 2) : null,

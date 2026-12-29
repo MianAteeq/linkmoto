@@ -16,13 +16,47 @@ class Deposit extends Model
         return $this->belongsTo(Booking::class, 'booking_id', 'id');
     }
     
-    protected $appends = ['deposit_no']; // Optional: include in JSON
-    //  protected $appends = ['job_no'];
+    protected $appends = ['deposit_no', 'link_url', 'link_status']; // Optional: include in JSON
 
     public function getDepositNoAttribute($value)
     {
         $id = optional($this->booking)->trading_id ?? 0;
 
         return 'PAY-'."TRU".str_pad($id, 5, "0", STR_PAD_LEFT)."-". str_pad($this->id, 5, "0", STR_PAD_LEFT);
+    }
+
+    private function resolvePaymentMetaLog(): ?\App\Models\Log
+    {
+        if (strcasecmp((string) $this->payment_method, 'Payment Link') !== 0 || !$this->id) {
+            return null;
+        }
+
+        return \App\Models\Log::where('type', 'PaymentMeta')
+            ->where('event_detail', 'like', '%"deposit_id":' . (int) $this->id . '%')
+            ->latest('id')
+            ->first();
+    }
+
+    public function getLinkStatusAttribute()
+    {
+        $metaLog = $this->resolvePaymentMetaLog();
+        if (!$metaLog) {
+            return null;
+        }
+        $meta = json_decode((string) $metaLog->event_detail, true);
+        return is_array($meta) ? ($meta['link_status'] ?? null) : null;
+    }
+
+    public function getLinkUrlAttribute()
+    {
+        $metaLog = $this->resolvePaymentMetaLog();
+        if (!$metaLog || !$metaLog->type_id) {
+            return null;
+        }
+        return \App\Models\Log::where('type', 'PaymentLinkUrl')
+            ->where('type_id', $metaLog->type_id)
+            ->orderBy('id')
+            ->pluck('event_detail')
+            ->implode('') ?: null;
     }
 }
