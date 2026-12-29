@@ -486,11 +486,22 @@ class HelperController extends Controller
 
             $weekStart = $now->copy()->startOfWeek()->toDateString();
             $weekEnd = $now->copy()->endOfWeek()->toDateString();
-            $payments_this_week = round((float) BookingTransaction::where('vender_id', $vender_id)
-                ->whereHas('invoice', fn ($q) => $q->where('trading_id', $trading_id))
+            $paymentsQuery = BookingTransaction::where('vender_id', $vender_id)
+                ->where(function ($q) use ($trading_id) {
+                    $q->whereNull('invoice_id')
+                        ->orWhereHas('invoice', fn ($inv) => $inv->where('trading_id', $trading_id));
+                })
                 ->whereDate('payment_date', '>=', $weekStart)
-                ->whereDate('payment_date', '<=', $weekEnd)
-                ->sum('amount'), 2);
+                ->whereDate('payment_date', '<=', $weekEnd);
+
+            if (\Illuminate\Support\Facades\Schema::hasColumn('booking_transactions', 'payment_link_status')) {
+                $paymentsQuery->where(function ($q) {
+                    $q->whereNull('payment_link_status')
+                        ->orWhere('payment_link_status', 'Paid');
+                });
+            }
+
+            $payments_this_week = round((float) $paymentsQuery->sum('amount'), 2);
 
             return response()->json([
                 'status' => true,
