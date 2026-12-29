@@ -1816,6 +1816,7 @@ class InvoiceController extends Controller
                         'quote_no' => $meta['quote_no'],
                         'price' => (float) ($meta['quote_price'] ?? 0),
                         'status' => $meta['quote_status'] ?? 'Booked',
+                        'type' => $meta['quote_type'] ?? (str_starts_with((string) $meta['quote_no'], 'BKG-') ? 'Booking' : 'Quote'),
                     ];
                 }
 
@@ -2217,6 +2218,7 @@ class InvoiceController extends Controller
             'quote_no' => ['nullable', 'string', 'max:100'],
             'quote_price' => ['nullable', 'numeric'],
             'quote_status' => ['nullable', 'string', 'max:50'],
+            'quote_type' => ['nullable', 'string', 'max:20'],
             'contact_name' => ['nullable', 'string', 'max:255'],
             'contact_number' => ['nullable', 'string', 'max:50'],
             'vehicle_vrm' => ['nullable', 'string', 'max:50'],
@@ -2285,6 +2287,7 @@ class InvoiceController extends Controller
             'quote_no' => trim((string) ($request->input('quote_no') ?? '')),
             'quote_price' => $request->filled('quote_price') ? round((float) $request->input('quote_price'), 2) : null,
             'quote_status' => trim((string) ($request->input('quote_status') ?? '')),
+            'quote_type' => trim((string) ($request->input('quote_type') ?? '')),
         ], fn ($v) => $v !== null && $v !== '');
 
         if (empty($meta['reason'])) {
@@ -2319,6 +2322,7 @@ class InvoiceController extends Controller
             'quote_no' => $meta['quote_no'],
             'price' => (float) ($meta['quote_price'] ?? 0),
             'status' => $meta['quote_status'] ?? 'Booked',
+            'type' => $meta['quote_type'] ?? (str_starts_with((string) $meta['quote_no'], 'BKG-') ? 'Booking' : 'Quote'),
         ] : null;
 
         return response()->json([
@@ -2364,6 +2368,7 @@ class InvoiceController extends Controller
             'quote_no' => ['nullable', 'string', 'max:100'],
             'quote_price' => ['nullable', 'numeric'],
             'quote_status' => ['nullable', 'string', 'max:50'],
+            'quote_type' => ['nullable', 'string', 'max:20'],
             'email' => ['nullable', 'email'],
             'description' => ['nullable', 'string', 'max:255'],
             'contact_name' => ['nullable', 'string', 'max:255'],
@@ -2479,6 +2484,7 @@ class InvoiceController extends Controller
             'quote_no' => trim((string) ($request->input('quote_no') ?? '')),
             'quote_price' => $request->filled('quote_price') ? round((float) $request->input('quote_price'), 2) : null,
             'quote_status' => trim((string) ($request->input('quote_status') ?? '')),
+            'quote_type' => trim((string) ($request->input('quote_type') ?? '')),
         ], fn ($v) => $v !== null && $v !== '');
 
         $truPayNo = 'PAY-TRU' . str_pad((string) $tradingId, 5, '0', STR_PAD_LEFT)
@@ -2520,6 +2526,7 @@ class InvoiceController extends Controller
             'quote_no' => $meta['quote_no'],
             'price' => (float) ($meta['quote_price'] ?? 0),
             'status' => $meta['quote_status'] ?? 'Booked',
+            'type' => $meta['quote_type'] ?? (str_starts_with((string) $meta['quote_no'], 'BKG-') ? 'Booking' : 'Quote'),
         ] : null;
 
         return response()->json([
