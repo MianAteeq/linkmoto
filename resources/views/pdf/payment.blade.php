@@ -201,6 +201,7 @@
 
 
                         </div>
+                        @if (!empty($invoice['invoice_id']) && !empty($invoice['invoice']))
                         <table id="meta" style="margin-top: 160px;width: 100%;">
                             <tr>
                                 <th style="background: #d9d9d9;text-align: left;color: black;" colspan="2">Invoice
@@ -215,11 +216,8 @@
                                     {{ $invoice['invoice']['invoice_no'] ?? '' }}
                                 </td>
                             </tr>
-
-
-
-
                         </table>
+                        @endif
 
                 </div>
 
