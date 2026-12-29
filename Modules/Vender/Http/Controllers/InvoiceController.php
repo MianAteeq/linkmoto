@@ -393,8 +393,18 @@ class InvoiceController extends Controller
 
             $vender_id = $request->user()->vender_id == 0 ? $request->user()->id : $request->user()->vender_id;
 
-            $invoices = BookingTransaction::with('invoice')->where('vender_id', $vender_id)->find($request['payment_id']);
-            $trading_unit = TradingUnit::find($invoices->invoice->booking->trading_id);
+            $invoices = BookingTransaction::with('invoice.booking', 'invoice.trading_name.app_setting')->where('vender_id', $vender_id)->find($request['payment_id']);
+            if (!$invoices) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Payment not found.',
+                ], 404);
+            }
+
+            $tradingId = optional(optional($invoices->invoice)->booking)->trading_id
+                ?? optional($invoices->invoice)->trading_id
+                ?? $request->user()->default_trading_unit;
+            $trading_unit = TradingUnit::with(['trading_name', 'app_setting', 'site'])->find($tradingId);
 
 
             $profile = $request->user()['profile'];
@@ -426,14 +436,14 @@ class InvoiceController extends Controller
                 $count++;
             }
 
-             $vender = User::with('profile')->find(auth()->user()->id);
+            $vender = User::with('profile')->find(auth()->user()->id);
 
             $profile = optional($vender->profile);
-            $tradingName = optional($invoices->invoice->trading_name);
-            $appSetting = optional($tradingName->app_setting);
+            $tradingName = optional($invoices->invoice)->trading_name ?? $trading_unit;
+            $appSetting = optional(optional($tradingName)->app_setting);
 
             $company = ucfirst($profile->company_name ?? '');
-            $trading = optional($tradingName->trading_name)->name ?? '';
+            $trading = optional(optional($tradingName)->trading_name)->name ?? optional($trading_unit)->name ?? '';
 
             if ($appSetting->header_option == 1) {
                 $CNAME = $company;
@@ -442,26 +452,34 @@ class InvoiceController extends Controller
             } else {
                 $CNAME = $trading;
             }
-             $data = [
-                'invoice'    => $invoices,
+            $metaLog = Log::where('type', 'PaymentMeta')->where('type_id', $invoices->id)->first();
+            $meta = $metaLog ? (json_decode((string) $metaLog->event_detail, true) ?: []) : [];
+            $contactName = $meta['contact_name']
+                ?? optional(optional(optional($invoices->invoice)->booking)->contact_detail)->name
+                ?? 'Customer';
+
+            $data = [
+                'invoice' => $invoices,
                 'trading_unit' => $trading_unit,
                 'profile' => $profile,
-                'vender' => User::with('profile')->find(auth()->user()->id),
+                'vender' => $vender,
                 'item_array' => $item_array,
                 'first_array' => $first_array,
                 'second_array' => $second_array,
                 'third_array' => $third_array,
                 'CNAME' => $CNAME,
+                'contactName' => $contactName,
             ];
 
-           
+            if (!is_dir(public_path('pdf'))) {
+                @mkdir(public_path('pdf'), 0755, true);
+            }
+            $pdfFileName = $invoices['pay_no'] . time() . '.pdf';
+            $pdfPath = public_path('pdf/' . $pdfFileName);
             $pdf = Pdf::loadView('pdf.payment', $data);
             $content = $pdf->download()->getOriginalContent();
-            file_put_contents('pdf/' . $invoices['pay_no'] . time()  . ".pdf", $content);
-            $files = [
-
-                public_path('pdf/' . $invoices['pay_no'] . time() . ".pdf"),
-            ];
+            file_put_contents($pdfPath, $content);
+            $files = [$pdfPath];
             // Mail::send('email.payment', $data, function ($message) use ($data, $files, $request) {
             //     $message->to($request["email"])
             //         ->subject('Payment Receipt');
@@ -642,9 +660,18 @@ class InvoiceController extends Controller
 
             $vender_id = $request->user()->vender_id == 0 ? $request->user()->id : $request->user()->vender_id;
 
-            $invoices = BookingTransaction::with('invoice')->where('vender_id', $vender_id)->find($request['payment_id']);;
+            $invoices = BookingTransaction::with('invoice.booking')->where('vender_id', $vender_id)->find($request['payment_id']);
+            if (!$invoices) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Payment not found.',
+                ], 404);
+            }
 
-            $trading_unit = TradingUnit::find($invoices->invoice->booking->trading_id);
+            $tradingId = optional(optional($invoices->invoice)->booking)->trading_id
+                ?? optional($invoices->invoice)->trading_id
+                ?? $request->user()->default_trading_unit;
+            $trading_unit = TradingUnit::with(['trading_name', 'app_setting', 'site'])->find($tradingId);
 
 
             $profile = $request->user()['profile'];
@@ -674,7 +701,7 @@ class InvoiceController extends Controller
             }
 
 
-            $book_invoice = Invoice::with([
+            $book_invoice = $invoices->invoice_id ? Invoice::with([
                 'booking',
                 'trading_name',
                 'trading_name.app_setting',
@@ -692,41 +719,31 @@ class InvoiceController extends Controller
                 'payment',
                 'payments',
                 'job_logs'
-            ])->find($invoices->invoice_id);
+            ])->find($invoices->invoice_id) : null;
 
-
-
-
-
-
-            // return $records;
             $data = [
-                'invoice'    => $invoices,
-                'book_invoice'    => $book_invoice,
+                'invoice' => $invoices,
+                'book_invoice' => $book_invoice,
                 'trading_unit' => $trading_unit,
                 'profile' => $profile,
-                'vender' =>  User::with('profile')->find($invoices['vender_id']),
+                'vender' => User::with('profile')->find($invoices['vender_id']),
                 'item_array' => $item_array,
                 'first_array' => $first_array,
                 'second_array' => $second_array,
                 'third_array' => $third_array,
             ];
 
-            //     // return $records;
-            //     $data = [
-            //         'invoice'    => $invoices,
-            //         'vender'=>User::with('profile')->find(auth()->user()->id),
-            //         'item_array'=>$item_array
-            //    ];
+            if (!is_dir(public_path('pdf'))) {
+                @mkdir(public_path('pdf'), 0755, true);
+            }
+            $pdfFileName = $invoices['pay_no'] . time() . '.pdf';
             $pdf = Pdf::loadView('pdf.payment', $data);
             $content = $pdf->download()->getOriginalContent();
-            file_put_contents('pdf/' . $invoices['pay_no'] . time()  . ".pdf", $content);
+            file_put_contents(public_path('pdf/' . $pdfFileName), $content);
 
             return response()->json([
                 'status' => true,
-                'invoice' => asset('pdf/' . $invoices['pay_no'] . time() . ".pdf"),
-                // 'invoice' => $pdf->download('invoice.pdf'),
-
+                'invoice' => asset('pdf/' . $pdfFileName),
                 'message' => "Payment Pdf Fetch Successfully",
             ]);
         } catch (Exception $e) {

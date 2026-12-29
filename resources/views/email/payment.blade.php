@@ -50,7 +50,7 @@
       
 
         <p style="margin: 0 0 20px 0; font-size: 16px; line-height: 1.7; color: #555555; font-family: Arial, Helvetica, sans-serif; text-align: left;">
-            Hi {{ $invoice['invoice']['booking']['contact_detail']['name'] }},
+            Hi {{ $contactName ?? optional(optional(optional($invoice->invoice)->booking)->contact_detail)->name ?? 'Customer' }},
         </p>
 
         <p style="margin: 0 0 30px 0; font-size: 16px; line-height: 1.8; color: #555555; font-family: Arial, Helvetica, sans-serif; text-align: left;">
@@ -61,9 +61,9 @@ Please find attached your payment receipt.
 If you have any questions, please contact us.
                     </p>
 
-                     @php
+    @php
         $profile = optional($vender->profile);
-        $tradingName = optional($invoice->invoice->trading_name);
+        $tradingName = optional(optional($invoice->invoice)->trading_name ?? ($trading_unit ?? null));
         $appSetting = optional($tradingName->app_setting);
     @endphp
 
