@@ -2258,10 +2258,11 @@ class InvoiceController extends Controller
             'payment_ref' => (string) ($request->input('payment_ref') ?? ''),
         ]);
 
+        $createdDeposit = null;
         if ($isDeposit && $request->filled('booking_id')) {
             try {
                 $latestDeposit = \Modules\Vender\Entities\Deposit::orderBy('created_at', 'DESC')->first();
-                \Modules\Vender\Entities\Deposit::create([
+                $createdDeposit = \Modules\Vender\Entities\Deposit::create([
                     'vender_id' => $venderId,
                     'deposit_no' => 'DP-SVP' . str_pad((string) $venderId, 5, '0', STR_PAD_LEFT) . '-' . str_pad((string) ($latestDeposit ? $latestDeposit->id + 1 : 1), 5, '0', STR_PAD_LEFT),
                     'booking_id' => $request->integer('booking_id'),
@@ -2328,6 +2329,7 @@ class InvoiceController extends Controller
         return response()->json([
             'status' => true,
             'payment' => $tx,
+            'deposit' => $createdDeposit,
             'formatted_payment' => [
                 'id' => $tx->id,
                 'pay_no' => $truPayNo,
@@ -2453,10 +2455,11 @@ class InvoiceController extends Controller
             'payment_ref' => '',
         ]);
 
+        $createdDeposit = null;
         if ($isDeposit && $request->filled('booking_id')) {
             try {
                 $latestDeposit = \Modules\Vender\Entities\Deposit::orderBy('created_at', 'DESC')->first();
-                \Modules\Vender\Entities\Deposit::create([
+                $createdDeposit = \Modules\Vender\Entities\Deposit::create([
                     'vender_id' => $venderId,
                     'deposit_no' => 'DP-SVP' . str_pad((string) $venderId, 5, '0', STR_PAD_LEFT) . '-' . str_pad((string) ($latestDeposit ? $latestDeposit->id + 1 : 1), 5, '0', STR_PAD_LEFT),
                     'booking_id' => $request->integer('booking_id'),
@@ -2535,6 +2538,7 @@ class InvoiceController extends Controller
             'session_id' => $session->id,
             'amount_minor' => $grossMinor,
             'payment' => $tx,
+            'deposit' => $createdDeposit,
             'formatted_payment' => [
                 'id' => $tx->id,
                 'pay_no' => $truPayNo,
