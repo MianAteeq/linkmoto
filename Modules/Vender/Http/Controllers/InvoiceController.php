@@ -192,7 +192,8 @@ class InvoiceController extends Controller
                 'payments',
                 'job_logs'
             ])->where('vender_id', $vender_id)->find($request->invoice_id);
-            $trading_unit = TradingUnit::find($invoice->booking->trading_id);
+            $trading_unit = TradingUnit::with(['trading_name', 'app_setting', 'site'])
+                ->find(optional($invoice->booking)->trading_id ?? $invoice->trading_id ?? $request->user()->default_trading_unit);
 
 
             $profile = $request->user()['profile'];
@@ -892,7 +893,12 @@ class InvoiceController extends Controller
 
             // -------- PDF GENERATION ----------
             $invoice = Invoice::with([
+                'trading_name',
+                'trading_name.app_setting',
                 'booking',
+                'booking.trading_name',
+                'booking.trading_name.trading_name',
+                'booking.trading_name.app_setting',
                 'booking.contact_detail',
                 'booking.service',
                 'booking.job_requests',
@@ -906,7 +912,7 @@ class InvoiceController extends Controller
                 'payments'
             ])->find($invoice->id);
 
-            $items = $invoice->booking->booking_items;
+            $items = optional($invoice->booking)->booking_items ?? collect();
 
             // SPLIT ITEMS INTO 3 ARRAYS
             $first_array = [];
@@ -937,7 +943,8 @@ class InvoiceController extends Controller
 
             InLog::error('Invoice file not found', ['path' => $first_array]);
 
-            $trading_unit = TradingUnit::find($invoice->booking->trading_id);
+            $trading_unit = TradingUnit::with(['trading_name', 'app_setting', 'site'])
+                ->find(optional($invoice->booking)->trading_id ?? $invoice->trading_id ?? $request->user()->default_trading_unit);
 
 
             $profile = $request->user()['profile'];
@@ -1046,7 +1053,12 @@ class InvoiceController extends Controller
 
 
             $invoice = Invoice::with([
+                'trading_name',
+                'trading_name.app_setting',
                 'booking',
+                'booking.trading_name',
+                'booking.trading_name.trading_name',
+                'booking.trading_name.app_setting',
                 'booking.contact_detail',
                 'booking.service',
                 'booking.job_requests',
@@ -1060,7 +1072,7 @@ class InvoiceController extends Controller
                 'payments'
             ])->find($invoice->id);
 
-            $items = $invoice->booking->booking_items;
+            $items = optional($invoice->booking)->booking_items ?? collect();
 
             // SPLIT ITEMS INTO 3 ARRAYS
             $first_array = [];
@@ -1082,7 +1094,8 @@ class InvoiceController extends Controller
 
             InLog::error('Invoice file not found', ['path' => $first_array]);
 
-            $trading_unit = TradingUnit::find($invoice->booking->trading_id);
+            $trading_unit = TradingUnit::with(['trading_name', 'app_setting', 'site'])
+                ->find(optional($invoice->booking)->trading_id ?? $invoice->trading_id ?? $request->user()->default_trading_unit);
 
 
             $profile = $request->user()['profile'];
