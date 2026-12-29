@@ -839,7 +839,7 @@ class InvoiceController extends Controller
                 . '-' . str_pad(($lastPayment ? $lastPayment->id + 1 : 1), 5, '0', STR_PAD_LEFT);
 
             // ---------------- SAVE TRANSACTION ----------------
-            BookingTransaction::create([
+            $savedTx = BookingTransaction::create([
                 'vender_id'      => $vender_id,
                 'pay_no'         => $pay_number,
                 'invoice_id'     => $invoice->id,
@@ -848,6 +848,19 @@ class InvoiceController extends Controller
                 'payment_method' => $request->payment_method,
                 'amount'         => $amount,
                 'payment_ref'    => $request->payment_ref,
+            ]);
+
+            $tradingIdForLog = (int) ($invoice->trading_id ?? $request->user()->default_trading_unit ?? 0);
+            $truPayNo = 'PAY-TRU' . str_pad((string) $tradingIdForLog, 5, '0', STR_PAD_LEFT)
+                . '-' . str_pad((string) $savedTx->id, 5, '0', STR_PAD_LEFT);
+            $latestPayLog = Log::orderByDesc('id')->first();
+            Log::saveLog((object) [
+                'log_no' => 'LOG-TRU' . str_pad((string) $tradingIdForLog, 5, '0', STR_PAD_LEFT) . '-' . str_pad((string) ($latestPayLog ? $latestPayLog->id + 1 : 1), 5, '0', STR_PAD_LEFT),
+                'user_id' => $request->user()->id,
+                'type' => 'Payment',
+                'event' => 'Payment Added',
+                'event_detail' => "Payment {$truPayNo} added, Invoice (Payment Type), {$request->payment_method} (Payment Method), £" . number_format(abs((float) $amount), 2) . ' (Amount).',
+                'type_id' => $savedTx->id,
             ]);
 
             // ---------------- INVOICE STATUS ----------------
@@ -956,8 +969,40 @@ class InvoiceController extends Controller
             $invoice->invoice_path = asset("pdf/" . $filename);
             $invoice->save();
 
+            $invBalance = max(0, round((float) $invoice->total - (float) $new_total_paid, 2));
             return response()->json([
                 'status' => true,
+                'payment' => $savedTx,
+                'formatted_payment' => [
+                    'id' => $savedTx->id,
+                    'pay_no' => $truPayNo,
+                    'invoice_id' => $invoice->id,
+                    'invoice_no' => $invoice->invoice_no,
+                    'payment_date' => $savedTx->payment_date,
+                    'date_time_display' => $savedTx->created_at
+                        ? \Carbon\Carbon::parse($savedTx->created_at)->format('j M Y, H:i:s')
+                        : '',
+                    'payment_type' => $savedTx->payment_type,
+                    'payment_method' => $savedTx->payment_method ?: 'Manual',
+                    'amount' => abs((float) $amount),
+                    'raw_amount' => (float) $amount,
+                    'payment_ref' => $savedTx->payment_ref,
+                    'category' => 'Invoice',
+                    'refund_status' => null,
+                    'refunded_amount' => 0,
+                    'invoice' => [
+                        'id' => $invoice->id,
+                        'invoice_no' => $invoice->invoice_no,
+                        'invoice_date' => $invoice->invoice_date,
+                        'date_display' => $invoice->invoice_date
+                            ? \Carbon\Carbon::parse($invoice->invoice_date)->format('j M Y')
+                            : '',
+                        'total' => (float) $invoice->total,
+                        'paid' => (float) $new_total_paid,
+                        'balance' => $invBalance,
+                        'status' => $invoice->status,
+                    ],
+                ],
                 'message' => "Invoice Paid Successfully",
             ]);
         } catch (Exception $e) {
@@ -1120,7 +1165,7 @@ class InvoiceController extends Controller
         $emailSent = false;
 
         $stripe = app(\App\Services\Commercial\StripeConnect::class)->client();
-        $session = $stripe->checkout->sessions->create([
+        $sessionPayload = [
             'mode' => 'payment',
             'line_items' => [[
                 'price_data' => [
@@ -1141,10 +1186,69 @@ class InvoiceController extends Controller
                     'business_id' => (string) $venderId,
                 ],
             ],
-            'customer_email' => $customerEmail !== '' ? $customerEmail : null,
             'success_url' => route('vender.invoice.payment-link.complete') . '?session_id={CHECKOUT_SESSION_ID}&account_id=' . urlencode($connectAccount->stripe_account_id),
             'cancel_url' => route('vender.invoice.payment-link.cancel'),
-        ], ['stripe_account' => $connectAccount->stripe_account_id]);
+        ];
+        if ($customerEmail !== '') {
+            $sessionPayload['customer_email'] = $customerEmail;
+        }
+        $session = $stripe->checkout->sessions->create($sessionPayload, ['stripe_account' => $connectAccount->stripe_account_id]);
+
+        $paymentDate = $request->input('payment_date')
+            ? \Carbon\Carbon::parse($request->input('payment_date'))->toDateString()
+            : \Carbon\Carbon::now()->toDateString();
+        $tradingId = (int) ($invoice->trading_id ?? $request->user()->default_trading_unit ?? 0);
+        $lastPay = BookingTransaction::orderByDesc('id')->first();
+        $payNo = 'PAY-SVP' . str_pad((string) $venderId, 5, '0', STR_PAD_LEFT)
+            . '-' . str_pad((string) ($lastPay ? $lastPay->id + 1 : 1), 5, '0', STR_PAD_LEFT);
+
+        $tx = BookingTransaction::create([
+            'vender_id' => $venderId,
+            'pay_no' => $payNo,
+            'invoice_id' => $invoice->id,
+            'payment_date' => $paymentDate,
+            'payment_type' => 'Invoice Received',
+            'payment_method' => 'Payment Link',
+            'amount' => $amount,
+            'payment_ref' => '',
+        ]);
+
+        $truPayNo = 'PAY-TRU' . str_pad((string) $tradingId, 5, '0', STR_PAD_LEFT)
+            . '-' . str_pad((string) $tx->id, 5, '0', STR_PAD_LEFT);
+        $latestLog = Log::orderByDesc('id')->first();
+        $nextLogSeq = ($latestLog ? $latestLog->id + 1 : 1);
+
+        Log::saveLog((object) [
+            'log_no' => 'LOG-TRU' . str_pad((string) $tradingId, 5, '0', STR_PAD_LEFT) . '-' . str_pad((string) $nextLogSeq, 5, '0', STR_PAD_LEFT),
+            'user_id' => $request->user()->id,
+            'type' => 'Payment',
+            'event' => 'Payment Added',
+            'event_detail' => "Payment {$truPayNo} added, Invoice (Payment Type), Payment Link (Payment Method), £" . number_format($amount, 2) . ' (Amount).',
+            'type_id' => $tx->id,
+        ]);
+
+        Log::saveLog((object) [
+            'log_no' => 'LOG-META-' . $tx->id,
+            'user_id' => $request->user()->id,
+            'type' => 'PaymentMeta',
+            'event' => 'Payment Description',
+            'event_detail' => json_encode([
+                'session_id' => (string) $session->id,
+                'link_status' => 'Awaiting Payment',
+            ]),
+            'type_id' => $tx->id,
+        ]);
+
+        foreach (str_split((string) $session->url, 200) as $idx => $chunk) {
+            Log::saveLog((object) [
+                'log_no' => 'LOG-URL-' . $tx->id . '-' . $idx,
+                'user_id' => $request->user()->id,
+                'type' => 'PaymentLinkUrl',
+                'event' => (string) $idx,
+                'event_detail' => $chunk,
+                'type_id' => $tx->id,
+            ]);
+        }
 
         if ($customerEmail !== '' && filter_var($customerEmail, FILTER_VALIDATE_EMAIL)) {
             try {
@@ -1172,6 +1276,9 @@ class InvoiceController extends Controller
             }
         }
 
+        $paidSoFar = (float) BookingTransaction::where('invoice_id', $invoice->id)->sum('amount');
+        $invBalance = max(0, round((float) $invoice->total - $paidSoFar, 2));
+
         return response()->json([
             'status' => true,
             'url' => $session->url,
@@ -1180,6 +1287,40 @@ class InvoiceController extends Controller
             'fee_breakdown' => $fee,
             'email_sent' => $emailSent,
             'emailed_to' => $emailSent ? $customerEmail : null,
+            'payment' => $tx,
+            'formatted_payment' => [
+                'id' => $tx->id,
+                'pay_no' => $truPayNo,
+                'invoice_id' => $invoice->id,
+                'invoice_no' => $invoice->invoice_no,
+                'payment_date' => $tx->payment_date,
+                'date_time_display' => $tx->created_at
+                    ? \Carbon\Carbon::parse($tx->created_at)->format('j M Y, H:i:s')
+                    : '',
+                'payment_type' => 'Invoice',
+                'payment_method' => 'Payment Link',
+                'amount' => abs($amount),
+                'raw_amount' => $amount,
+                'payment_ref' => '',
+                'category' => 'Invoice',
+                'refund_status' => null,
+                'refunded_amount' => 0,
+                'link_url' => (string) $session->url,
+                'session_id' => (string) $session->id,
+                'link_status' => 'Awaiting Payment',
+                'invoice' => [
+                    'id' => $invoice->id,
+                    'invoice_no' => $invoice->invoice_no,
+                    'invoice_date' => $invoice->invoice_date,
+                    'date_display' => $invoice->invoice_date
+                        ? \Carbon\Carbon::parse($invoice->invoice_date)->format('j M Y')
+                        : '',
+                    'total' => (float) $invoice->total,
+                    'paid' => $paidSoFar,
+                    'balance' => $invBalance,
+                    'status' => $invoice->status,
+                ],
+            ],
         ]);
     }
 
@@ -1305,9 +1446,53 @@ class InvoiceController extends Controller
         }
 
         $recorded = $this->recordConnectIntentSettlement($stripe, $intent, $connectAccount->stripe_account_id);
+        $formattedPayment = null;
+        if ($recorded) {
+            $tx = BookingTransaction::with('invoice')->where('payment_ref', $intent->id)->latest('id')->first();
+            if ($tx) {
+                $tx->payment_method = 'Tap to Pay';
+                $tx->save();
+                $inv = $tx->invoice;
+                $invTradingId = (int) (optional($inv)->trading_id ?? $request->user()->default_trading_unit ?? 0);
+                $truPayNo = 'PAY-TRU' . str_pad((string) $invTradingId, 5, '0', STR_PAD_LEFT)
+                    . '-' . str_pad((string) $tx->id, 5, '0', STR_PAD_LEFT);
+                $paidSoFar = $inv ? (float) BookingTransaction::where('invoice_id', $inv->id)->sum('amount') : 0.0;
+                $formattedPayment = [
+                    'id' => $tx->id,
+                    'pay_no' => $truPayNo,
+                    'invoice_id' => $tx->invoice_id,
+                    'invoice_no' => optional($inv)->invoice_no,
+                    'payment_date' => $tx->payment_date,
+                    'date_time_display' => $tx->created_at
+                        ? \Carbon\Carbon::parse($tx->created_at)->format('j M Y, H:i:s')
+                        : '',
+                    'payment_type' => 'Invoice',
+                    'payment_method' => 'Tap to Pay',
+                    'amount' => abs((float) $tx->amount),
+                    'raw_amount' => (float) $tx->amount,
+                    'payment_ref' => $tx->payment_ref,
+                    'category' => 'Invoice',
+                    'refund_status' => null,
+                    'refunded_amount' => 0,
+                    'invoice' => $inv ? [
+                        'id' => $inv->id,
+                        'invoice_no' => $inv->invoice_no,
+                        'invoice_date' => $inv->invoice_date,
+                        'date_display' => $inv->invoice_date
+                            ? \Carbon\Carbon::parse($inv->invoice_date)->format('j M Y')
+                            : '',
+                        'total' => (float) $inv->total,
+                        'paid' => $paidSoFar,
+                        'balance' => max(0, round((float) $inv->total - $paidSoFar, 2)),
+                        'status' => $inv->status,
+                    ] : null,
+                ];
+            }
+        }
 
         return response()->json([
             'status' => $recorded,
+            'formatted_payment' => $formattedPayment,
             'message' => $recorded ? 'Terminal payment confirmed.' : 'Unable to match invoice for this payment.',
         ]);
     }
@@ -1533,7 +1718,15 @@ class InvoiceController extends Controller
                 }
             }
 
-            $formatTx = function (BookingTransaction $tx) use ($tradingId, $refundTotalsByOriginalId, $metaLogsByTxId, $linkUrlLogsByTxId) {
+            $invoiceIds = $transactions->pluck('invoice_id')->filter()->unique()->values()->all();
+            $invoicePaidTotals = !empty($invoiceIds)
+                ? BookingTransaction::whereIn('invoice_id', $invoiceIds)
+                    ->selectRaw('invoice_id, SUM(amount) as paid')
+                    ->groupBy('invoice_id')
+                    ->pluck('paid', 'invoice_id')
+                : collect();
+
+            $formatTx = function (BookingTransaction $tx) use ($tradingId, $refundTotalsByOriginalId, $metaLogsByTxId, $linkUrlLogsByTxId, $invoicePaidTotals) {
                 $txTradingId = optional(optional($tx->invoice)->booking)->trading_id
                     ?? optional($tx->invoice)->trading_id
                     ?? $tradingId;
@@ -1577,11 +1770,30 @@ class InvoiceController extends Controller
                     $linkUrl = $urlChunks->pluck('event_detail')->implode('');
                 }
 
+                $invObj = null;
+                if ($tx->invoice) {
+                    $invTotal = (float) ($tx->invoice->total ?? 0);
+                    $invPaid = (float) ($invoicePaidTotals->get($tx->invoice->id) ?? 0);
+                    $invObj = [
+                        'id' => $tx->invoice->id,
+                        'invoice_no' => $tx->invoice->invoice_no,
+                        'invoice_date' => $tx->invoice->invoice_date,
+                        'date_display' => $tx->invoice->invoice_date
+                            ? \Carbon\Carbon::parse($tx->invoice->invoice_date)->format('j M Y')
+                            : '',
+                        'total' => $invTotal,
+                        'paid' => $invPaid,
+                        'balance' => max(0, round($invTotal - $invPaid, 2)),
+                        'status' => $tx->invoice->status,
+                    ];
+                }
+
                 return [
                     'id' => $tx->id,
                     'pay_no' => $payNo,
                     'invoice_id' => $tx->invoice_id,
                     'invoice_no' => $tx->invoice?->invoice_no,
+                    'invoice' => $invObj,
                     'payment_date' => $tx->payment_date,
                     'date_time_display' => $timestamp,
                     'payment_type' => $tx->payment_type,
