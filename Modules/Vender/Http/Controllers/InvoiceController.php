@@ -1642,6 +1642,24 @@ class InvoiceController extends Controller
         return (int) ($user->vender_id == 0 ? $user->id : $user->vender_id);
     }
 
+    private function encodeSafeMeta(array $meta): string
+    {
+        $json = json_encode($meta);
+        if ($json !== false && strlen($json) <= 255) {
+            return $json;
+        }
+        foreach (['reason', 'contact_name'] as $trimKey) {
+            if (!empty($meta[$trimKey]) && is_string($meta[$trimKey])) {
+                $meta[$trimKey] = mb_substr($meta[$trimKey], 0, 32);
+                $json = json_encode($meta);
+                if ($json !== false && strlen($json) <= 255) {
+                    return $json;
+                }
+            }
+        }
+        return substr((string) $json, 0, 255);
+    }
+
     private function resolveConnectAccount(int $venderId): ?\App\Models\Commercial\BusinessStripeAccount
     {
         if ($venderId <= 0) {
@@ -1684,6 +1702,11 @@ class InvoiceController extends Controller
                 ->get()
                 ->groupBy('type_id');
 
+            $sessionLogsByTxId = Log::where('type', 'PaymentSession')
+                ->whereIn('type_id', $transactions->pluck('id')->all())
+                ->get()
+                ->keyBy('type_id');
+
             // Auto-sync any Awaiting Payment links with Stripe Checkout Session status
             $connectAccountForSync = null;
             $stripeForSync = null;
@@ -1696,7 +1719,8 @@ class InvoiceController extends Controller
                 if (!is_array($decoded)) {
                     continue;
                 }
-                if (($decoded['link_status'] ?? '') === 'Awaiting Payment' && !empty($decoded['session_id'])) {
+                $sessionId = $sessionLogsByTxId->get($t->id)?->event_detail ?: ($decoded['session_id'] ?? null);
+                if (($decoded['link_status'] ?? '') === 'Awaiting Payment' && !empty($sessionId)) {
                     try {
                         if ($connectAccountForSync === null) {
                             $connectAccountForSync = $this->resolveConnectAccount($venderId);
@@ -1706,7 +1730,7 @@ class InvoiceController extends Controller
                                 $stripeForSync = app(\App\Services\Commercial\StripeConnect::class)->client();
                             }
                             $session = $stripeForSync->checkout->sessions->retrieve(
-                                $decoded['session_id'],
+                                $sessionId,
                                 [],
                                 ['stripe_account' => $connectAccountForSync->stripe_account_id]
                             );
@@ -2475,7 +2499,6 @@ class InvoiceController extends Controller
             'vehicle_make' => trim((string) ($request->input('vehicle_make') ?? '')),
             'vehicle_model' => trim((string) ($request->input('vehicle_model') ?? '')),
             'reason' => $reason,
-            'session_id' => (string) $session->id,
             'link_status' => 'Awaiting Payment',
             'deposit_id' => $createdDeposit?->id,
             'quote_id' => $request->filled('booking_id') ? $request->integer('booking_id') : null,
@@ -2504,7 +2527,16 @@ class InvoiceController extends Controller
             'user_id' => $user->id,
             'type' => 'PaymentMeta',
             'event' => 'Payment Description',
-            'event_detail' => json_encode($meta),
+            'event_detail' => $this->encodeSafeMeta($meta),
+            'type_id' => $tx->id,
+        ]);
+
+        Log::saveLog((object) [
+            'log_no' => 'LOG-SESS-' . $tx->id,
+            'user_id' => $user->id,
+            'type' => 'PaymentSession',
+            'event' => 'Stripe Session',
+            'event_detail' => (string) $session->id,
             'type_id' => $tx->id,
         ]);
 
@@ -2553,7 +2585,7 @@ class InvoiceController extends Controller
                 'refund_status' => null,
                 'refunded_amount' => 0,
                 'link_url' => (string) $session->url,
-                'session_id' => $meta['session_id'],
+                'session_id' => (string) $session->id,
                 'link_status' => 'Awaiting Payment',
                 'contact_name' => $meta['contact_name'] ?? null,
                 'contact_number' => $meta['contact_number'] ?? null,
@@ -2592,7 +2624,8 @@ class InvoiceController extends Controller
 
         $metaLog = Log::where('type', 'PaymentMeta')->where('type_id', $tx->id)->first();
         $meta = $metaLog ? (json_decode((string) $metaLog->event_detail, true) ?: []) : [];
-        $sessionId = $meta['session_id'] ?? null;
+        $sessionLog = Log::where('type', 'PaymentSession')->where('type_id', $tx->id)->first();
+        $sessionId = $sessionLog?->event_detail ?: ($meta['session_id'] ?? null);
 
         if ($sessionId) {
             $connectAccount = $this->resolveConnectAccount($venderId);
