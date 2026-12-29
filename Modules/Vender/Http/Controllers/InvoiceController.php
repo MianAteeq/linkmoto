@@ -1455,6 +1455,12 @@ class InvoiceController extends Controller
                 ->get()
                 ->keyBy('type_id');
 
+            $linkUrlLogsByTxId = Log::where('type', 'PaymentLinkUrl')
+                ->whereIn('type_id', $transactions->pluck('id')->all())
+                ->orderBy('id')
+                ->get()
+                ->groupBy('type_id');
+
             // Auto-sync any Awaiting Payment links with Stripe Checkout Session status
             $connectAccountForSync = null;
             $stripeForSync = null;
@@ -1510,7 +1516,7 @@ class InvoiceController extends Controller
                 }
             }
 
-            $formatTx = function (BookingTransaction $tx) use ($tradingId, $refundTotalsByOriginalId, $metaLogsByTxId) {
+            $formatTx = function (BookingTransaction $tx) use ($tradingId, $refundTotalsByOriginalId, $metaLogsByTxId, $linkUrlLogsByTxId) {
                 $txTradingId = optional(optional($tx->invoice)->booking)->trading_id
                     ?? optional($tx->invoice)->trading_id
                     ?? $tradingId;
@@ -1549,6 +1555,11 @@ class InvoiceController extends Controller
                     }
                 }
 
+                $linkUrl = $meta['link_url'] ?? null;
+                if (!$linkUrl && ($urlChunks = $linkUrlLogsByTxId->get($tx->id))) {
+                    $linkUrl = $urlChunks->pluck('event_detail')->implode('');
+                }
+
                 return [
                     'id' => $tx->id,
                     'pay_no' => $payNo,
@@ -1564,7 +1575,7 @@ class InvoiceController extends Controller
                     'category' => $category,
                     'refund_status' => $refundStatus,
                     'refunded_amount' => $refundedAmount,
-                    'link_url' => $meta['link_url'] ?? null,
+                    'link_url' => $linkUrl ?: null,
                     'session_id' => $meta['session_id'] ?? null,
                     'link_status' => $meta['link_status'] ?? null,
                     'contact_name' => $meta['contact_name'] ?? null,
@@ -2134,7 +2145,6 @@ class InvoiceController extends Controller
             'vehicle_make' => trim((string) ($request->input('vehicle_make') ?? '')),
             'vehicle_model' => trim((string) ($request->input('vehicle_model') ?? '')),
             'reason' => $reason,
-            'link_url' => (string) $session->url,
             'session_id' => (string) $session->id,
             'link_status' => 'Awaiting Payment',
         ], fn ($v) => $v !== '');
@@ -2162,6 +2172,17 @@ class InvoiceController extends Controller
             'type_id' => $tx->id,
         ]);
 
+        foreach (str_split((string) $session->url, 200) as $idx => $chunk) {
+            Log::saveLog((object) [
+                'log_no' => 'LOG-URL-' . $tx->id . '-' . $idx,
+                'user_id' => $user->id,
+                'type' => 'PaymentLinkUrl',
+                'event' => (string) $idx,
+                'event_detail' => $chunk,
+                'type_id' => $tx->id,
+            ]);
+        }
+
         return response()->json([
             'status' => true,
             'url' => $session->url,
@@ -2185,7 +2206,7 @@ class InvoiceController extends Controller
                 'category' => 'Express',
                 'refund_status' => null,
                 'refunded_amount' => 0,
-                'link_url' => $meta['link_url'],
+                'link_url' => (string) $session->url,
                 'session_id' => $meta['session_id'],
                 'link_status' => 'Awaiting Payment',
                 'contact_name' => $meta['contact_name'] ?? null,
@@ -2305,6 +2326,13 @@ class InvoiceController extends Controller
         $metaLog = Log::where('type', 'PaymentMeta')->where('type_id', $tx->id)->first();
         $meta = $metaLog ? (json_decode((string) $metaLog->event_detail, true) ?: []) : [];
         $linkUrl = (string) ($meta['link_url'] ?? '');
+        if ($linkUrl === '') {
+            $linkUrl = Log::where('type', 'PaymentLinkUrl')
+                ->where('type_id', $tx->id)
+                ->orderBy('id')
+                ->pluck('event_detail')
+                ->implode('');
+        }
         if ($linkUrl === '') {
             return response()->json([
                 'status' => false,
