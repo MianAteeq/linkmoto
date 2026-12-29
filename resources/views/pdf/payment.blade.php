@@ -266,7 +266,7 @@
                 </tr>
                 <tr class="item-row"
                     style="border-left:1px solid black !important;border-right: 1px solid black !important;">
-                    <td style="color: black;border: none!important;padding:10px;">{{ $invoice['payment_type'] }}</td>
+                    <td style="color: black;border: none!important;padding:10px;">{{ ($invoice['payment_type'] ?? '') === 'Invoice Received' ? 'Invoice' : (($invoice['payment_type'] ?? '') === 'Express Payment' ? 'Express' : ($invoice['payment_type'] ?? '')) }}</td>
                     <td style="border: none!important;padding:10px;">
                         {{ $invoice['payment_method'] == 'DEPOSIT' ? 'Deposit' : $invoice['payment_method'] }}</td>
                     <td style="border: none!important;padding:10px;">
