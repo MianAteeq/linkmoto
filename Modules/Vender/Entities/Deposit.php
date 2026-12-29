@@ -21,9 +21,7 @@ class Deposit extends Model
 
     public function getDepositNoAttribute($value)
     {
-        // You can use any attribute from the model
-        $id = $this->booking->trading_id;
-        $prefix = 'TRU';
+        $id = optional($this->booking)->trading_id ?? 0;
 
         return 'PAY-'."TRU".str_pad($id, 5, "0", STR_PAD_LEFT)."-". str_pad($this->id, 5, "0", STR_PAD_LEFT);
     }

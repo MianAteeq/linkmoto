@@ -2261,10 +2261,7 @@ class InvoiceController extends Controller
         $createdDeposit = null;
         if ($isDeposit && $request->filled('booking_id')) {
             try {
-                $latestDeposit = \Modules\Vender\Entities\Deposit::orderBy('created_at', 'DESC')->first();
                 $createdDeposit = \Modules\Vender\Entities\Deposit::create([
-                    'vender_id' => $venderId,
-                    'deposit_no' => 'DP-SVP' . str_pad((string) $venderId, 5, '0', STR_PAD_LEFT) . '-' . str_pad((string) ($latestDeposit ? $latestDeposit->id + 1 : 1), 5, '0', STR_PAD_LEFT),
                     'booking_id' => $request->integer('booking_id'),
                     'contact_id' => $request->input('contact_id'),
                     'amount' => $amount,
@@ -2458,10 +2455,7 @@ class InvoiceController extends Controller
         $createdDeposit = null;
         if ($isDeposit && $request->filled('booking_id')) {
             try {
-                $latestDeposit = \Modules\Vender\Entities\Deposit::orderBy('created_at', 'DESC')->first();
                 $createdDeposit = \Modules\Vender\Entities\Deposit::create([
-                    'vender_id' => $venderId,
-                    'deposit_no' => 'DP-SVP' . str_pad((string) $venderId, 5, '0', STR_PAD_LEFT) . '-' . str_pad((string) ($latestDeposit ? $latestDeposit->id + 1 : 1), 5, '0', STR_PAD_LEFT),
                     'booking_id' => $request->integer('booking_id'),
                     'contact_id' => $request->input('contact_id'),
                     'amount' => $amount,
