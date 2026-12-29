@@ -1718,6 +1718,7 @@ class InvoiceController extends Controller
             $connectAccountForSync = null;
             $stripeForSync = null;
             foreach ($transactions as $t) {
+                $metaLog = $metaLogsByTxId->get($t->id);
                 $decoded = $metaLog ? json_decode((string) $metaLog->event_detail, true) : [];
                 if (!is_array($decoded)) {
                     $decoded = [];
