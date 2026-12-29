@@ -1865,7 +1865,7 @@ class InvoiceController extends Controller
                         'quote_no' => $meta['quote_no'],
                         'price' => (float) ($meta['quote_price'] ?? 0),
                         'status' => $meta['quote_status'] ?? 'Booked',
-                        'type' => $meta['quote_type'] ?? (str_starts_with((string) $meta['quote_no'], 'BKG-') ? 'Booking' : 'Quote'),
+                        'type' => $meta['quote_type'] ?? (str_starts_with((string) $meta['quote_no'], 'JOB-') ? 'Job' : (str_starts_with((string) $meta['quote_no'], 'BKG-') ? 'Booking' : 'Quote')),
                     ];
                 }
 
@@ -2369,7 +2369,7 @@ class InvoiceController extends Controller
             'quote_no' => $meta['quote_no'],
             'price' => (float) ($meta['quote_price'] ?? 0),
             'status' => $meta['quote_status'] ?? 'Booked',
-            'type' => $meta['quote_type'] ?? (str_starts_with((string) $meta['quote_no'], 'BKG-') ? 'Booking' : 'Quote'),
+            'type' => $meta['quote_type'] ?? (str_starts_with((string) $meta['quote_no'], 'JOB-') ? 'Job' : (str_starts_with((string) $meta['quote_no'], 'BKG-') ? 'Booking' : 'Quote')),
         ] : null;
 
         return response()->json([
@@ -2593,7 +2593,7 @@ class InvoiceController extends Controller
             'quote_no' => $meta['quote_no'],
             'price' => (float) ($meta['quote_price'] ?? 0),
             'status' => $meta['quote_status'] ?? 'Booked',
-            'type' => $meta['quote_type'] ?? (str_starts_with((string) $meta['quote_no'], 'BKG-') ? 'Booking' : 'Quote'),
+            'type' => $meta['quote_type'] ?? (str_starts_with((string) $meta['quote_no'], 'JOB-') ? 'Job' : (str_starts_with((string) $meta['quote_no'], 'BKG-') ? 'Booking' : 'Quote')),
         ] : null;
 
         return response()->json([
