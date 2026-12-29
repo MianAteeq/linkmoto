@@ -1465,7 +1465,7 @@ class InvoiceController extends Controller
                 }
             }
 
-            $payments = $transactions->map(function (BookingTransaction $tx) use ($tradingId, $refundTotalsByOriginalId) {
+            $payments = $transactions->map(function (BookingTransaction $tx) use ($tradingId, $refundTotalsByOriginalId, $metaLogsByTxId) {
                 $txTradingId = optional(optional($tx->invoice)->booking)->trading_id
                     ?? optional($tx->invoice)->trading_id
                     ?? $tradingId;
