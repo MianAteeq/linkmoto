@@ -960,21 +960,25 @@ class InvoiceController extends Controller
                 'profile'      => $profile
             ];
 
-            $pdf = Pdf::loadView('pdf.invoice', $data);
-            $content = $pdf->download()->getOriginalContent();
+            try {
+                $pdf = Pdf::loadView('pdf.invoice', $data);
+                $content = $pdf->download()->getOriginalContent();
 
-            // SAVE PDF
-            $folder = public_path("pdf/");
-            if (!file_exists($folder)) {
-                mkdir($folder, 0777, true);
+                // SAVE PDF
+                $folder = public_path("pdf/");
+                if (!file_exists($folder)) {
+                    mkdir($folder, 0777, true);
+                }
+
+                $filename = $invoice->invoice_no . '_' . time() . ".pdf";
+                file_put_contents($folder . $filename, $content);
+
+                // Store PDF path in invoice
+                $invoice->invoice_path = asset("pdf/" . $filename);
+                $invoice->save();
+            } catch (\Throwable $pdfEx) {
+                InLog::warning('payInvoice PDF generation failed: ' . $pdfEx->getMessage());
             }
-
-            $filename = $invoice->invoice_no . '_' . time() . ".pdf";
-            file_put_contents($folder . $filename, $content);
-
-            // Store PDF path in invoice
-            $invoice->invoice_path = asset("pdf/" . $filename);
-            $invoice->save();
 
             $invBalance = max(0, round((float) $invoice->total - (float) $new_total_paid, 2));
             return response()->json([
@@ -1111,21 +1115,25 @@ class InvoiceController extends Controller
                 'profile'      => $profile
             ];
 
-            $pdf = Pdf::loadView('pdf.invoice', $data);
-            $content = $pdf->download()->getOriginalContent();
+            try {
+                $pdf = Pdf::loadView('pdf.invoice', $data);
+                $content = $pdf->download()->getOriginalContent();
 
-            // SAVE PDF
-            $folder = public_path("pdf/");
-            if (!file_exists($folder)) {
-                mkdir($folder, 0777, true);
+                // SAVE PDF
+                $folder = public_path("pdf/");
+                if (!file_exists($folder)) {
+                    mkdir($folder, 0777, true);
+                }
+
+                $filename = $invoice->invoice_no . '_' . time() . ".pdf";
+                file_put_contents($folder . $filename, $content);
+
+                // Store PDF path in invoice
+                $invoice->invoice_path = asset("pdf/" . $filename);
+                $invoice->save();
+            } catch (\Throwable $pdfEx) {
+                InLog::warning('payInvoice PDF generation failed: ' . $pdfEx->getMessage());
             }
-
-            $filename = $invoice->invoice_no . '_' . time() . ".pdf";
-            file_put_contents($folder . $filename, $content);
-
-            // Store PDF path in invoice
-            $invoice->invoice_path = asset("pdf/" . $filename);
-            $invoice->save();
 
             $latestOrder = Log::orderBy('created_at', 'DESC')->first();
             $data = new stdClass();
