@@ -1449,6 +1449,7 @@ class InvoiceController extends Controller
                 ->orderByDesc('id');
 
             $transactions = $query->get();
+            $txById = $transactions->keyBy('id');
 
             $metaLogsByTxId = Log::where('type', 'PaymentMeta')
                 ->whereIn('type_id', $transactions->pluck('id')->all())
@@ -1456,6 +1457,7 @@ class InvoiceController extends Controller
                 ->keyBy('type_id');
 
             $refundTotalsByOriginalId = [];
+            $refundsByOriginalId = [];
             foreach ($transactions as $t) {
                 if ((float) $t->amount < 0 && str_starts_with((string) ($t->payment_ref ?? ''), 'REF-')) {
                     $origId = (int) substr((string) $t->payment_ref, 4);
@@ -1465,7 +1467,7 @@ class InvoiceController extends Controller
                 }
             }
 
-            $payments = $transactions->map(function (BookingTransaction $tx) use ($tradingId, $refundTotalsByOriginalId, $metaLogsByTxId) {
+            $formatTx = function (BookingTransaction $tx) use ($tradingId, $refundTotalsByOriginalId, $metaLogsByTxId) {
                 $txTradingId = optional(optional($tx->invoice)->booking)->trading_id
                     ?? optional($tx->invoice)->trading_id
                     ?? $tradingId;
@@ -1528,6 +1530,34 @@ class InvoiceController extends Controller
                         ? $meta['reason']
                         : ($category === 'Express' ? 'Express Payment' : ($tx->payment_type ?: $category)),
                 ];
+            };
+
+            $formattedById = [];
+            foreach ($transactions as $t) {
+                $item = $formatTx($t);
+                $formattedById[$t->id] = $item;
+                if ((float) $t->amount < 0 && str_starts_with((string) ($t->payment_ref ?? ''), 'REF-')) {
+                    $origId = (int) substr((string) $t->payment_ref, 4);
+                    if ($origId > 0) {
+                        $refundsByOriginalId[$origId][] = $item;
+                    }
+                }
+            }
+
+            $payments = $transactions->map(function (BookingTransaction $tx) use ($formattedById, $refundsByOriginalId) {
+                $item = $formattedById[$tx->id];
+                $item['refunds'] = $refundsByOriginalId[$tx->id] ?? [];
+                if ($item['category'] === 'Refund' && str_starts_with((string) ($tx->payment_ref ?? ''), 'REF-')) {
+                    $origId = (int) substr((string) $tx->payment_ref, 4);
+                    $orig = $formattedById[$origId] ?? null;
+                    $item['original_payment'] = $orig;
+                    if ($orig) {
+                        $item['payment_type'] = $orig['category'] ?? $item['payment_type'];
+                    }
+                } else {
+                    $item['original_payment'] = null;
+                }
+                return $item;
             })->values();
 
             return response()->json([
@@ -1662,12 +1692,23 @@ class InvoiceController extends Controller
             . '-' . str_pad((string) ($lastPay ? $lastPay->id + 1 : 1), 5, '0', STR_PAD_LEFT);
 
         $method = trim((string) ($request->input('payment_method') ?: $original->payment_method ?: 'Cash'));
+        $paymentDate = $request->input('payment_date')
+            ? \Carbon\Carbon::parse($request->input('payment_date'))->toDateString()
+            : \Carbon\Carbon::now()->toDateString();
+        $origTypeLower = strtolower((string) ($original->payment_type ?? ''));
+        $origCategory = (!$original->invoice_id || str_contains($origTypeLower, 'express'))
+            ? 'Express'
+            : ((strtoupper((string) $original->payment_method) === 'DEPOSIT' || str_contains($origTypeLower, 'deposit')) ? 'Deposit' : 'Invoice');
+        $reason = trim((string) ($request->input('reason') ?? ''));
+        if ($reason === '') {
+            $reason = $origCategory === 'Express' ? 'Express Payment' : 'Refund';
+        }
 
         $refundTx = BookingTransaction::create([
             'vender_id' => $venderId,
             'pay_no' => $payNo,
             'invoice_id' => $original->invoice_id,
-            'payment_date' => \Carbon\Carbon::now()->toDateString(),
+            'payment_date' => $paymentDate,
             'payment_type' => 'Refund',
             'payment_method' => $method,
             'amount' => -abs($refundAmount),
@@ -1685,6 +1726,8 @@ class InvoiceController extends Controller
 
         $refundPayNo = 'PAY-TRU' . str_pad((string) $txTradingId, 5, '0', STR_PAD_LEFT)
             . '-' . str_pad((string) $refundTx->id, 5, '0', STR_PAD_LEFT);
+        $origPayNo = 'PAY-TRU' . str_pad((string) $txTradingId, 5, '0', STR_PAD_LEFT)
+            . '-' . str_pad((string) $original->id, 5, '0', STR_PAD_LEFT);
         $newTotalRefunded = round($alreadyRefundedAbs + $refundAmount, 2);
         $refundStatusLabel = $newTotalRefunded >= (float) $original->amount ? 'Refunded' : 'Partially Refunded';
 
@@ -1706,11 +1749,64 @@ class InvoiceController extends Controller
             'event_detail' => "Refund Status changed to {$refundStatusLabel}",
             'type_id' => $original->id,
         ]);
+        Log::saveLog((object) [
+            'log_no' => 'LOG-TRU' . str_pad((string) $txTradingId, 5, '0', STR_PAD_LEFT) . '-' . str_pad((string) ($nextLogSeq + 2), 5, '0', STR_PAD_LEFT),
+            'user_id' => $user->id,
+            'type' => 'Payment',
+            'event' => 'Payment Added',
+            'event_detail' => "Payment {$refundPayNo} added, Refund (Payment Type), {$method} (Payment Method), -£" . number_format($refundAmount, 2) . ' (Amount).',
+            'type_id' => $refundTx->id,
+        ]);
+        Log::saveLog((object) [
+            'log_no' => 'LOG-META-' . $refundTx->id,
+            'user_id' => $user->id,
+            'type' => 'PaymentMeta',
+            'event' => 'Payment Description',
+            'event_detail' => json_encode(['reason' => $reason]),
+            'type_id' => $refundTx->id,
+        ]);
 
         return response()->json([
             'status' => true,
             'refund' => $refundTx,
             'refund_status' => $refundStatusLabel,
+            'formatted_refund' => [
+                'id' => $refundTx->id,
+                'pay_no' => $refundPayNo,
+                'invoice_id' => $refundTx->invoice_id,
+                'invoice_no' => $original->invoice?->invoice_no,
+                'payment_date' => $refundTx->payment_date,
+                'date_time_display' => $refundTx->created_at
+                    ? \Carbon\Carbon::parse($refundTx->created_at)->format('j M Y, H:i:s')
+                    : '',
+                'payment_type' => $origCategory,
+                'payment_method' => $method,
+                'amount' => abs($refundAmount),
+                'raw_amount' => -abs($refundAmount),
+                'payment_ref' => '',
+                'category' => 'Refund',
+                'refund_status' => null,
+                'refunded_amount' => 0,
+                'reason' => $reason,
+                'original_payment' => [
+                    'id' => $original->id,
+                    'pay_no' => $origPayNo,
+                    'invoice_id' => $original->invoice_id,
+                    'invoice_no' => $original->invoice?->invoice_no,
+                    'payment_date' => $original->payment_date,
+                    'date_time_display' => $original->created_at
+                        ? \Carbon\Carbon::parse($original->created_at)->format('j M Y, H:i:s')
+                        : '',
+                    'payment_type' => $original->payment_type,
+                    'payment_method' => $original->payment_method ?: 'Manual',
+                    'amount' => abs((float) $original->amount),
+                    'raw_amount' => (float) $original->amount,
+                    'payment_ref' => $original->payment_ref,
+                    'category' => $origCategory,
+                    'refund_status' => $refundStatusLabel,
+                    'refunded_amount' => $newTotalRefunded,
+                ],
+            ],
             'message' => 'Refund issued successfully.',
         ]);
     }
@@ -1799,6 +1895,30 @@ class InvoiceController extends Controller
         return response()->json([
             'status' => true,
             'payment' => $tx,
+            'formatted_payment' => [
+                'id' => $tx->id,
+                'pay_no' => $truPayNo,
+                'invoice_id' => null,
+                'invoice_no' => null,
+                'payment_date' => $tx->payment_date,
+                'date_time_display' => $tx->created_at
+                    ? \Carbon\Carbon::parse($tx->created_at)->format('j M Y, H:i:s')
+                    : '',
+                'payment_type' => $tx->payment_type,
+                'payment_method' => $tx->payment_method,
+                'amount' => abs($amount),
+                'raw_amount' => $amount,
+                'payment_ref' => $tx->payment_ref,
+                'category' => 'Express',
+                'refund_status' => null,
+                'refunded_amount' => 0,
+                'contact_name' => $meta['contact_name'] ?? null,
+                'contact_number' => $meta['contact_number'] ?? null,
+                'vehicle_vrm' => $meta['vehicle_vrm'] ?? null,
+                'vehicle_make' => $meta['vehicle_make'] ?? null,
+                'vehicle_model' => $meta['vehicle_model'] ?? null,
+                'reason' => $meta['reason'] ?? 'Express Payment',
+            ],
             'message' => 'Express payment recorded successfully',
         ]);
     }
