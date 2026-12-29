@@ -1809,12 +1809,23 @@ class InvoiceController extends Controller
                     ];
                 }
 
+                $quoteObj = null;
+                if (!empty($meta['quote_no'])) {
+                    $quoteObj = [
+                        'id' => $meta['quote_id'] ?? null,
+                        'quote_no' => $meta['quote_no'],
+                        'price' => (float) ($meta['quote_price'] ?? 0),
+                        'status' => $meta['quote_status'] ?? 'Booked',
+                    ];
+                }
+
                 return [
                     'id' => $tx->id,
                     'pay_no' => $payNo,
                     'invoice_id' => $tx->invoice_id,
                     'invoice_no' => $tx->invoice?->invoice_no,
                     'invoice' => $invObj,
+                    'quote' => $quoteObj,
                     'payment_date' => $tx->payment_date,
                     'date_time_display' => $timestamp,
                     'payment_type' => $tx->payment_type,
@@ -2199,7 +2210,13 @@ class InvoiceController extends Controller
             'amount' => ['required', 'numeric', 'gt:0'],
             'payment_date' => ['required', 'date'],
             'payment_method' => ['required', 'string', 'max:100'],
+            'payment_type' => ['nullable', 'string', 'max:50'],
             'payment_ref' => ['nullable', 'string', 'max:255'],
+            'booking_id' => ['nullable', 'integer'],
+            'contact_id' => ['nullable', 'integer'],
+            'quote_no' => ['nullable', 'string', 'max:100'],
+            'quote_price' => ['nullable', 'numeric'],
+            'quote_status' => ['nullable', 'string', 'max:50'],
             'contact_name' => ['nullable', 'string', 'max:255'],
             'contact_number' => ['nullable', 'string', 'max:50'],
             'vehicle_vrm' => ['nullable', 'string', 'max:50'],
@@ -2224,17 +2241,38 @@ class InvoiceController extends Controller
 
         $amount = round((float) $request->input('amount'), 2);
         $method = $request->input('payment_method');
+        $isDeposit = strcasecmp((string) $request->input('payment_type', ''), 'Deposit') === 0;
+        $storedPaymentType = $isDeposit ? 'Deposit' : 'Express Payment';
+        $categoryLabel = $isDeposit ? 'Deposit' : 'Express';
 
         $tx = BookingTransaction::create([
             'vender_id' => $venderId,
             'pay_no' => $payNo,
             'invoice_id' => null,
             'payment_date' => $request->input('payment_date'),
-            'payment_type' => 'Express Payment',
+            'payment_type' => $storedPaymentType,
             'payment_method' => $method,
             'amount' => $amount,
             'payment_ref' => (string) ($request->input('payment_ref') ?? ''),
         ]);
+
+        if ($isDeposit && $request->filled('booking_id')) {
+            try {
+                $latestDeposit = \Modules\Vender\Entities\Deposit::orderBy('created_at', 'DESC')->first();
+                \Modules\Vender\Entities\Deposit::create([
+                    'vender_id' => $venderId,
+                    'deposit_no' => 'DP-SVP' . str_pad((string) $venderId, 5, '0', STR_PAD_LEFT) . '-' . str_pad((string) ($latestDeposit ? $latestDeposit->id + 1 : 1), 5, '0', STR_PAD_LEFT),
+                    'booking_id' => $request->integer('booking_id'),
+                    'contact_id' => $request->input('contact_id'),
+                    'amount' => $amount,
+                    'payment_method' => $method,
+                    'deposit_date' => $request->input('payment_date'),
+                    'note' => trim((string) ($request->input('reason') ?? '')),
+                ]);
+            } catch (\Throwable $e) {
+                InLog::warning('Deposit mirror create skipped: ' . $e->getMessage());
+            }
+        }
 
         $meta = array_filter([
             'contact_name' => trim((string) ($request->input('contact_name') ?? '')),
@@ -2243,12 +2281,14 @@ class InvoiceController extends Controller
             'vehicle_make' => trim((string) ($request->input('vehicle_make') ?? '')),
             'vehicle_model' => trim((string) ($request->input('vehicle_model') ?? '')),
             'reason' => trim((string) ($request->input('reason') ?? '')),
-        ], fn ($v) => $v !== '');
+            'quote_id' => $request->filled('booking_id') ? $request->integer('booking_id') : null,
+            'quote_no' => trim((string) ($request->input('quote_no') ?? '')),
+            'quote_price' => $request->filled('quote_price') ? round((float) $request->input('quote_price'), 2) : null,
+            'quote_status' => trim((string) ($request->input('quote_status') ?? '')),
+        ], fn ($v) => $v !== null && $v !== '');
 
-        if (empty($meta)) {
-            $meta['reason'] = 'Express Payment';
-        } elseif (empty($meta['reason'])) {
-            $meta['reason'] = 'Express Payment';
+        if (empty($meta['reason'])) {
+            $meta['reason'] = $isDeposit ? 'Deposit' : 'Express Payment';
         }
 
         $truPayNo = 'PAY-TRU' . str_pad((string) $tradingId, 5, '0', STR_PAD_LEFT)
@@ -2261,7 +2301,7 @@ class InvoiceController extends Controller
             'user_id' => $user->id,
             'type' => 'Payment',
             'event' => 'Payment Added',
-            'event_detail' => "Payment {$truPayNo} added, Express (Payment Type), {$method} (Payment Method), £" . number_format($amount, 2) . ' (Amount).',
+            'event_detail' => "Payment {$truPayNo} added, {$categoryLabel} (Payment Type), {$method} (Payment Method), £" . number_format($amount, 2) . ' (Amount).',
             'type_id' => $tx->id,
         ]);
 
@@ -2274,6 +2314,13 @@ class InvoiceController extends Controller
             'type_id' => $tx->id,
         ]);
 
+        $quoteObj = !empty($meta['quote_no']) ? [
+            'id' => $meta['quote_id'] ?? null,
+            'quote_no' => $meta['quote_no'],
+            'price' => (float) ($meta['quote_price'] ?? 0),
+            'status' => $meta['quote_status'] ?? 'Booked',
+        ] : null;
+
         return response()->json([
             'status' => true,
             'payment' => $tx,
@@ -2282,6 +2329,7 @@ class InvoiceController extends Controller
                 'pay_no' => $truPayNo,
                 'invoice_id' => null,
                 'invoice_no' => null,
+                'quote' => $quoteObj,
                 'payment_date' => $tx->payment_date,
                 'date_time_display' => $tx->created_at
                     ? \Carbon\Carbon::parse($tx->created_at)->format('j M Y, H:i:s')
@@ -2291,7 +2339,7 @@ class InvoiceController extends Controller
                 'amount' => abs($amount),
                 'raw_amount' => $amount,
                 'payment_ref' => $tx->payment_ref,
-                'category' => 'Express',
+                'category' => $categoryLabel,
                 'refund_status' => null,
                 'refunded_amount' => 0,
                 'contact_name' => $meta['contact_name'] ?? null,
@@ -2299,9 +2347,9 @@ class InvoiceController extends Controller
                 'vehicle_vrm' => $meta['vehicle_vrm'] ?? null,
                 'vehicle_make' => $meta['vehicle_make'] ?? null,
                 'vehicle_model' => $meta['vehicle_model'] ?? null,
-                'reason' => $meta['reason'] ?? 'Express Payment',
+                'reason' => $meta['reason'] ?? $categoryLabel,
             ],
-            'message' => 'Express payment recorded successfully',
+            'message' => $isDeposit ? 'Deposit payment recorded successfully' : 'Express payment recorded successfully',
         ]);
     }
 
@@ -2310,6 +2358,12 @@ class InvoiceController extends Controller
         $validator = \Validator::make($request->all(), [
             'amount' => ['required', 'numeric', 'gt:0'],
             'payment_date' => ['nullable', 'date'],
+            'payment_type' => ['nullable', 'string', 'max:50'],
+            'booking_id' => ['nullable', 'integer'],
+            'contact_id' => ['nullable', 'integer'],
+            'quote_no' => ['nullable', 'string', 'max:100'],
+            'quote_price' => ['nullable', 'numeric'],
+            'quote_status' => ['nullable', 'string', 'max:50'],
             'email' => ['nullable', 'email'],
             'description' => ['nullable', 'string', 'max:255'],
             'contact_name' => ['nullable', 'string', 'max:255'],
@@ -2338,9 +2392,13 @@ class InvoiceController extends Controller
             ], 422);
         }
 
+        $isDeposit = strcasecmp((string) $request->input('payment_type', ''), 'Deposit') === 0;
+        $storedPaymentType = $isDeposit ? 'Deposit' : 'Express Payment';
+        $categoryLabel = $isDeposit ? 'Deposit' : 'Express';
+
         $amount = round((float) $request->input('amount'), 2);
         $grossMinor = (int) round($amount * 100);
-        $reason = trim((string) ($request->input('reason') ?: $request->input('description') ?: 'Express Payment'));
+        $reason = trim((string) ($request->input('reason') ?: $request->input('description') ?: ($isDeposit ? 'Deposit' : 'Express Payment')));
         $customerEmail = trim((string) ($request->input('email') ?? ''));
         $paymentDate = $request->input('payment_date')
             ? \Carbon\Carbon::parse($request->input('payment_date'))->toDateString()
@@ -2359,7 +2417,9 @@ class InvoiceController extends Controller
             ]],
             'payment_intent_data' => [
                 'metadata' => [
-                    'express_payment' => '1',
+                    'express_payment' => $isDeposit ? '0' : '1',
+                    'deposit_payment' => $isDeposit ? '1' : '0',
+                    'booking_id' => (string) ($request->input('booking_id') ?? ''),
                     'trade_unit_id' => (string) $tradingId,
                     'business_id' => (string) $venderId,
                     'channel' => 'payment_link',
@@ -2382,11 +2442,29 @@ class InvoiceController extends Controller
             'pay_no' => $payNo,
             'invoice_id' => null,
             'payment_date' => $paymentDate,
-            'payment_type' => 'Express Payment',
+            'payment_type' => $storedPaymentType,
             'payment_method' => 'Payment Link',
             'amount' => $amount,
             'payment_ref' => '',
         ]);
+
+        if ($isDeposit && $request->filled('booking_id')) {
+            try {
+                $latestDeposit = \Modules\Vender\Entities\Deposit::orderBy('created_at', 'DESC')->first();
+                \Modules\Vender\Entities\Deposit::create([
+                    'vender_id' => $venderId,
+                    'deposit_no' => 'DP-SVP' . str_pad((string) $venderId, 5, '0', STR_PAD_LEFT) . '-' . str_pad((string) ($latestDeposit ? $latestDeposit->id + 1 : 1), 5, '0', STR_PAD_LEFT),
+                    'booking_id' => $request->integer('booking_id'),
+                    'contact_id' => $request->input('contact_id'),
+                    'amount' => $amount,
+                    'payment_method' => 'Payment Link',
+                    'deposit_date' => $paymentDate,
+                    'note' => $reason,
+                ]);
+            } catch (\Throwable $e) {
+                InLog::warning('Deposit mirror create skipped: ' . $e->getMessage());
+            }
+        }
 
         $meta = array_filter([
             'contact_name' => trim((string) ($request->input('contact_name') ?? '')),
@@ -2397,7 +2475,11 @@ class InvoiceController extends Controller
             'reason' => $reason,
             'session_id' => (string) $session->id,
             'link_status' => 'Awaiting Payment',
-        ], fn ($v) => $v !== '');
+            'quote_id' => $request->filled('booking_id') ? $request->integer('booking_id') : null,
+            'quote_no' => trim((string) ($request->input('quote_no') ?? '')),
+            'quote_price' => $request->filled('quote_price') ? round((float) $request->input('quote_price'), 2) : null,
+            'quote_status' => trim((string) ($request->input('quote_status') ?? '')),
+        ], fn ($v) => $v !== null && $v !== '');
 
         $truPayNo = 'PAY-TRU' . str_pad((string) $tradingId, 5, '0', STR_PAD_LEFT)
             . '-' . str_pad((string) $tx->id, 5, '0', STR_PAD_LEFT);
@@ -2409,7 +2491,7 @@ class InvoiceController extends Controller
             'user_id' => $user->id,
             'type' => 'Payment',
             'event' => 'Payment Added',
-            'event_detail' => "Payment {$truPayNo} added, Express (Payment Type), Payment Link (Payment Method), £" . number_format($amount, 2) . ' (Amount).',
+            'event_detail' => "Payment {$truPayNo} added, {$categoryLabel} (Payment Type), Payment Link (Payment Method), £" . number_format($amount, 2) . ' (Amount).',
             'type_id' => $tx->id,
         ]);
 
@@ -2433,6 +2515,13 @@ class InvoiceController extends Controller
             ]);
         }
 
+        $quoteObj = !empty($meta['quote_no']) ? [
+            'id' => $meta['quote_id'] ?? null,
+            'quote_no' => $meta['quote_no'],
+            'price' => (float) ($meta['quote_price'] ?? 0),
+            'status' => $meta['quote_status'] ?? 'Booked',
+        ] : null;
+
         return response()->json([
             'status' => true,
             'url' => $session->url,
@@ -2444,6 +2533,7 @@ class InvoiceController extends Controller
                 'pay_no' => $truPayNo,
                 'invoice_id' => null,
                 'invoice_no' => null,
+                'quote' => $quoteObj,
                 'payment_date' => $tx->payment_date,
                 'date_time_display' => $tx->created_at
                     ? \Carbon\Carbon::parse($tx->created_at)->format('j M Y, H:i:s')
@@ -2453,7 +2543,7 @@ class InvoiceController extends Controller
                 'amount' => abs($amount),
                 'raw_amount' => $amount,
                 'payment_ref' => '',
-                'category' => 'Express',
+                'category' => $categoryLabel,
                 'refund_status' => null,
                 'refunded_amount' => 0,
                 'link_url' => (string) $session->url,
@@ -2464,7 +2554,7 @@ class InvoiceController extends Controller
                 'vehicle_vrm' => $meta['vehicle_vrm'] ?? null,
                 'vehicle_make' => $meta['vehicle_make'] ?? null,
                 'vehicle_model' => $meta['vehicle_model'] ?? null,
-                'reason' => $meta['reason'] ?? 'Express Payment',
+                'reason' => $meta['reason'] ?? $categoryLabel,
             ],
         ]);
     }
