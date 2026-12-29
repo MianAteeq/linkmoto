@@ -39,8 +39,14 @@ class Deposit extends Model
 
     public function getLinkStatusAttribute()
     {
+        if (!empty($this->attributes['status'])) {
+            return $this->attributes['status'];
+        }
         if (!empty($this->attributes['payment_link_status'])) {
             return $this->attributes['payment_link_status'];
+        }
+        if (strcasecmp((string) $this->payment_method, 'Tap to Pay') === 0) {
+            return 'Paid';
         }
         $metaLog = $this->resolvePaymentMetaLog();
         if (!$metaLog) {

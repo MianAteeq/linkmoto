@@ -289,7 +289,8 @@ class QuotationController extends Controller
             $quotations = Quotation::with([
                 'vehicle.vehicle_model', 'vehicle.vehicle_make', 'vehicle.engine_size', 'vehicle.transmission_type', 'vehicle.fuel_type', 'vehicle.color',
                 'contact_detail','contact_detail.hub','hub_contact', 'service', 'job_requests.job_type', 'job_requests.price_type', 'job_requests.product', 'quotation_item','quotation_item.job_type','quotation_item.quotation',
-                'quotation_item.price_type','job_requests.job_types','job_requests.job_types.job_type','quotation_item.job_types','quotation_item.job_types.job_type','job_logs','job_logs.user'
+                'quotation_item.price_type','job_requests.job_types','job_requests.job_types.job_type','quotation_item.job_types','quotation_item.job_types.job_type','job_logs','job_logs.user',
+                'deposits'
             ])->where('vender_id', $vender_id)->find($request['id']);
 
             if($quotations==null){

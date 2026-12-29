@@ -1749,9 +1749,18 @@ class InvoiceController extends Controller
                                     $metaLog->event_detail = $this->encodeSafeMeta($decoded);
                                     $metaLog->save();
                                 }
-                                if (!empty($decoded['deposit_id']) && Schema::hasColumn('deposits', 'payment_link_status')) {
-                                    \Modules\Vender\Entities\Deposit::where('id', (int) $decoded['deposit_id'])
-                                        ->update(['payment_link_status' => 'Paid']);
+                                if (!empty($decoded['deposit_id'])) {
+                                    $depUpdate = [];
+                                    if (Schema::hasColumn('deposits', 'payment_link_status')) {
+                                        $depUpdate['payment_link_status'] = 'Paid';
+                                    }
+                                    if (Schema::hasColumn('deposits', 'status')) {
+                                        $depUpdate['status'] = 'Paid';
+                                    }
+                                    if (!empty($depUpdate)) {
+                                        \Modules\Vender\Entities\Deposit::where('id', (int) $decoded['deposit_id'])
+                                            ->update($depUpdate);
+                                    }
                                 }
                             } elseif (($session->status ?? '') === 'expired') {
                                 $decoded['link_status'] = 'Cancelled';
@@ -1763,9 +1772,18 @@ class InvoiceController extends Controller
                                     $metaLog->event_detail = $this->encodeSafeMeta($decoded);
                                     $metaLog->save();
                                 }
-                                if (!empty($decoded['deposit_id']) && Schema::hasColumn('deposits', 'payment_link_status')) {
-                                    \Modules\Vender\Entities\Deposit::where('id', (int) $decoded['deposit_id'])
-                                        ->update(['payment_link_status' => 'Cancelled']);
+                                if (!empty($decoded['deposit_id'])) {
+                                    $depUpdate = [];
+                                    if (Schema::hasColumn('deposits', 'payment_link_status')) {
+                                        $depUpdate['payment_link_status'] = 'Cancelled';
+                                    }
+                                    if (Schema::hasColumn('deposits', 'status')) {
+                                        $depUpdate['status'] = 'Cancelled';
+                                    }
+                                    if (!empty($depUpdate)) {
+                                        \Modules\Vender\Entities\Deposit::where('id', (int) $decoded['deposit_id'])
+                                            ->update($depUpdate);
+                                    }
                                 }
                             }
                         }
@@ -2310,14 +2328,24 @@ class InvoiceController extends Controller
         $createdDeposit = null;
         if ($isDeposit && $request->filled('booking_id')) {
             try {
-                $createdDeposit = \Modules\Vender\Entities\Deposit::create([
+                $depAttrs = [
                     'booking_id' => $request->integer('booking_id'),
                     'contact_id' => $request->input('contact_id'),
                     'amount' => $amount,
                     'payment_method' => $method,
                     'deposit_date' => $request->input('payment_date'),
                     'note' => trim((string) ($request->input('reason') ?? '')),
-                ]);
+                ];
+                if (Schema::hasColumn('deposits', 'payment_link_status')) {
+                    $depAttrs['payment_link_status'] = 'Paid';
+                }
+                if (Schema::hasColumn('deposits', 'status')) {
+                    $depAttrs['status'] = 'Paid';
+                }
+                if (Schema::hasColumn('deposits', 'deposit_type')) {
+                    $depAttrs['deposit_type'] = trim((string) ($request->input('quote_type') ?? '')) ?: null;
+                }
+                $createdDeposit = \Modules\Vender\Entities\Deposit::create($depAttrs);
             } catch (\Throwable $e) {
                 InLog::warning('Deposit mirror create skipped: ' . $e->getMessage());
             }
@@ -2523,6 +2551,12 @@ class InvoiceController extends Controller
                     $depAttrs['stripe_session_id'] = (string) $session->id;
                     $depAttrs['payment_link_status'] = 'Awaiting Payment';
                 }
+                if (Schema::hasColumn('deposits', 'status')) {
+                    $depAttrs['status'] = 'Awaiting Payment';
+                }
+                if (Schema::hasColumn('deposits', 'deposit_type')) {
+                    $depAttrs['deposit_type'] = trim((string) ($request->input('quote_type') ?? '')) ?: null;
+                }
                 $createdDeposit = \Modules\Vender\Entities\Deposit::create($depAttrs);
             } catch (\Throwable $e) {
                 InLog::warning('Deposit mirror create skipped: ' . $e->getMessage());
@@ -2685,9 +2719,18 @@ class InvoiceController extends Controller
             $tx->payment_link_status = 'Cancelled';
             $tx->save();
         }
-        if (!empty($meta['deposit_id']) && Schema::hasColumn('deposits', 'payment_link_status')) {
-            \Modules\Vender\Entities\Deposit::where('id', (int) $meta['deposit_id'])
-                ->update(['payment_link_status' => 'Cancelled']);
+        if (!empty($meta['deposit_id'])) {
+            $depUpdate = [];
+            if (Schema::hasColumn('deposits', 'payment_link_status')) {
+                $depUpdate['payment_link_status'] = 'Cancelled';
+            }
+            if (Schema::hasColumn('deposits', 'status')) {
+                $depUpdate['status'] = 'Cancelled';
+            }
+            if (!empty($depUpdate)) {
+                \Modules\Vender\Entities\Deposit::where('id', (int) $meta['deposit_id'])
+                    ->update($depUpdate);
+            }
         }
         if ($metaLog) {
             $metaLog->event_detail = json_encode($meta);

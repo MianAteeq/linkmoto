@@ -91,6 +91,11 @@ class Quotation extends Model
         return $this->hasMany(JobRequest::class, 'quotation_id', 'id');
     }
 
+    public function deposits(): HasMany
+    {
+        return $this->hasMany(Deposit::class, 'booking_id', 'id');
+    }
+
     /**************** Quotation Item ************************/
 
     /**
