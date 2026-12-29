@@ -1450,7 +1450,17 @@ class InvoiceController extends Controller
 
             $transactions = $query->get();
 
-            $payments = $transactions->map(function (BookingTransaction $tx) use ($tradingId) {
+            $refundTotalsByOriginalId = [];
+            foreach ($transactions as $t) {
+                if ((float) $t->amount < 0 && str_starts_with((string) ($t->payment_ref ?? ''), 'REF-')) {
+                    $origId = (int) substr((string) $t->payment_ref, 4);
+                    if ($origId > 0) {
+                        $refundTotalsByOriginalId[$origId] = ($refundTotalsByOriginalId[$origId] ?? 0.0) + abs((float) $t->amount);
+                    }
+                }
+            }
+
+            $payments = $transactions->map(function (BookingTransaction $tx) use ($tradingId, $refundTotalsByOriginalId) {
                 $txTradingId = optional(optional($tx->invoice)->booking)->trading_id
                     ?? optional($tx->invoice)->trading_id
                     ?? $tradingId;
@@ -1475,6 +1485,12 @@ class InvoiceController extends Controller
                     ? \Carbon\Carbon::parse($tx->created_at)->format('j M Y, H:i:s')
                     : ($tx->payment_date ? \Carbon\Carbon::parse($tx->payment_date)->format('j M Y, H:i:s') : '');
 
+                $refundedAmount = round((float) ($refundTotalsByOriginalId[$tx->id] ?? 0.0), 2);
+                $refundStatus = null;
+                if ($amount > 0 && $refundedAmount > 0) {
+                    $refundStatus = $refundedAmount >= $amount ? 'Refunded' : 'Partially Refunded';
+                }
+
                 return [
                     'id' => $tx->id,
                     'pay_no' => $payNo,
@@ -1488,6 +1504,9 @@ class InvoiceController extends Controller
                     'raw_amount' => $amount,
                     'payment_ref' => $tx->payment_ref,
                     'category' => $category,
+                    'refund_status' => $refundStatus,
+                    'refunded_amount' => $refundedAmount,
+                    'reason' => $category === 'Express' ? 'Express Payment' : ($tx->payment_type ?: $category),
                 ];
             })->values();
 
@@ -1503,6 +1522,177 @@ class InvoiceController extends Controller
                 'message' => 'Error while fetching payments',
             ], 500);
         }
+    }
+
+    public function getPaymentLogs(Request $request)
+    {
+        $request->validate(['payment_id' => ['required', 'integer']]);
+        $user = $request->user();
+        $venderId = $this->resolveVenderId($user);
+        $tradingId = (int) ($user->default_trading_unit ?? 0);
+
+        $tx = BookingTransaction::with('invoice.booking')
+            ->where('vender_id', $venderId)
+            ->find($request->integer('payment_id'));
+
+        if (!$tx) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Payment not found.',
+            ], 404);
+        }
+
+        $txTradingId = optional(optional($tx->invoice)->booking)->trading_id
+            ?? optional($tx->invoice)->trading_id
+            ?? $tradingId;
+        $payNo = 'PAY-TRU' . str_pad((string) $txTradingId, 5, '0', STR_PAD_LEFT)
+            . '-' . str_pad((string) $tx->id, 5, '0', STR_PAD_LEFT);
+
+        $logs = Log::with('user')
+            ->where('type', 'Payment')
+            ->where('type_id', $tx->id)
+            ->orderBy('id')
+            ->get()
+            ->map(function (Log $log) use ($txTradingId) {
+                $userName = trim((string) (optional($log->user)->name . ' ' . optional($log->user)->last_name));
+                return [
+                    'id' => $log->id,
+                    'log_no' => $log->log_no ?: ('LOG-TRU' . str_pad((string) $txTradingId, 5, '0', STR_PAD_LEFT) . '-' . str_pad((string) $log->id, 5, '0', STR_PAD_LEFT)),
+                    'user_id' => $log->user_id,
+                    'user_name' => $userName ?: 'System',
+                    'host_app' => 'SVP',
+                    'timestamp' => $log->created_at ? \Carbon\Carbon::parse($log->created_at)->format('j M Y, H:i:s') : '',
+                    'event' => $log->event,
+                    'detail' => $log->event_detail,
+                ];
+            })
+            ->values();
+
+        if ($logs->isEmpty()) {
+            $typeLabel = (float) $tx->amount < 0 ? 'Refund' : (!$tx->invoice_id ? 'Express' : 'Invoice');
+            $amountStr = ((float) $tx->amount < 0 ? '-' : '') . '£' . number_format(abs((float) $tx->amount), 2);
+            $logs = collect([[
+                'id' => 0,
+                'log_no' => 'LOG-TRU' . str_pad((string) $txTradingId, 5, '0', STR_PAD_LEFT) . '-' . str_pad((string) $tx->id, 5, '0', STR_PAD_LEFT),
+                'user_id' => $user->id,
+                'user_name' => trim((string) ($user->name . ' ' . ($user->last_name ?? ''))) ?: 'System',
+                'host_app' => 'SVP',
+                'timestamp' => $tx->created_at ? \Carbon\Carbon::parse($tx->created_at)->format('j M Y, H:i:s') : '',
+                'event' => 'Payment Added',
+                'detail' => "Payment {$payNo} added, {$typeLabel} (Payment Type), {$tx->payment_method} (Payment Method), {$amountStr} (Amount).",
+            ]]);
+        }
+
+        return response()->json([
+            'status' => true,
+            'logs' => $logs,
+        ]);
+    }
+
+    public function issuePaymentRefund(Request $request)
+    {
+        $validator = \Validator::make($request->all(), [
+            'payment_id' => ['required', 'integer'],
+            'amount' => ['required', 'numeric', 'gt:0'],
+            'payment_method' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'status' => false,
+                'message' => $validator->errors()->first(),
+            ], 422);
+        }
+
+        $user = $request->user();
+        $venderId = $this->resolveVenderId($user);
+        $tradingId = (int) ($user->default_trading_unit ?? 0);
+
+        $original = BookingTransaction::with('invoice.booking')
+            ->where('vender_id', $venderId)
+            ->find($request->integer('payment_id'));
+
+        if (!$original || (float) $original->amount <= 0) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Original payment not found or cannot be refunded.',
+            ], 404);
+        }
+
+        $alreadyRefunded = (float) BookingTransaction::where('vender_id', $venderId)
+            ->where('payment_ref', 'REF-' . $original->id)
+            ->sum('amount');
+        $alreadyRefundedAbs = abs($alreadyRefunded);
+        $remaining = round((float) $original->amount - $alreadyRefundedAbs, 2);
+        $refundAmount = round((float) $request->input('amount'), 2);
+
+        if ($refundAmount > $remaining) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Refund amount exceeds remaining refundable balance (£' . number_format($remaining, 2) . ').',
+            ], 422);
+        }
+
+        $txTradingId = optional(optional($original->invoice)->booking)->trading_id
+            ?? optional($original->invoice)->trading_id
+            ?? $tradingId;
+
+        $lastPay = BookingTransaction::orderByDesc('id')->first();
+        $payNo = 'PAY-SVP' . str_pad((string) $venderId, 5, '0', STR_PAD_LEFT)
+            . '-' . str_pad((string) ($lastPay ? $lastPay->id + 1 : 1), 5, '0', STR_PAD_LEFT);
+
+        $method = trim((string) ($request->input('payment_method') ?: $original->payment_method ?: 'Cash'));
+
+        $refundTx = BookingTransaction::create([
+            'vender_id' => $venderId,
+            'pay_no' => $payNo,
+            'invoice_id' => $original->invoice_id,
+            'payment_date' => \Carbon\Carbon::now()->toDateString(),
+            'payment_type' => 'Refund',
+            'payment_method' => $method,
+            'amount' => -abs($refundAmount),
+            'payment_ref' => 'REF-' . $original->id,
+        ]);
+
+        if ($original->invoice_id) {
+            $invoice = Invoice::find($original->invoice_id);
+            if ($invoice) {
+                $totalPaid = (float) BookingTransaction::where('invoice_id', $invoice->id)->sum('amount');
+                $invoice->status = ((float) $invoice->total - $totalPaid) <= 0 ? 'PAID' : 'DUE';
+                $invoice->save();
+            }
+        }
+
+        $refundPayNo = 'PAY-TRU' . str_pad((string) $txTradingId, 5, '0', STR_PAD_LEFT)
+            . '-' . str_pad((string) $refundTx->id, 5, '0', STR_PAD_LEFT);
+        $newTotalRefunded = round($alreadyRefundedAbs + $refundAmount, 2);
+        $refundStatusLabel = $newTotalRefunded >= (float) $original->amount ? 'Refunded' : 'Partially Refunded';
+
+        $latestLog = Log::orderByDesc('id')->first();
+        $nextLogSeq = ($latestLog ? $latestLog->id + 1 : 1);
+        Log::saveLog((object) [
+            'log_no' => 'LOG-TRU' . str_pad((string) $txTradingId, 5, '0', STR_PAD_LEFT) . '-' . str_pad((string) $nextLogSeq, 5, '0', STR_PAD_LEFT),
+            'user_id' => $user->id,
+            'type' => 'Payment',
+            'event' => 'Refund Issued',
+            'event_detail' => "Refund {$refundPayNo} issued, -£" . number_format($refundAmount, 2) . ' (Amount).',
+            'type_id' => $original->id,
+        ]);
+        Log::saveLog((object) [
+            'log_no' => 'LOG-TRU' . str_pad((string) $txTradingId, 5, '0', STR_PAD_LEFT) . '-' . str_pad((string) ($nextLogSeq + 1), 5, '0', STR_PAD_LEFT),
+            'user_id' => $user->id,
+            'type' => 'Payment',
+            'event' => 'Refund Status Change',
+            'event_detail' => "Refund Status changed to {$refundStatusLabel}",
+            'type_id' => $original->id,
+        ]);
+
+        return response()->json([
+            'status' => true,
+            'refund' => $refundTx,
+            'refund_status' => $refundStatusLabel,
+            'message' => 'Refund issued successfully.',
+        ]);
     }
 
     public function recordExpressManualPayment(Request $request)
