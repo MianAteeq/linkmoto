@@ -224,6 +224,8 @@ Route::group(['middleware' => ['cors']], function () {
                 Route::post('payments/refund', [InvoiceController::class, 'issuePaymentRefund']);
                 Route::post('payments/express/manual', [InvoiceController::class, 'recordExpressManualPayment']);
                 Route::post('payments/express/payment-link', [InvoiceController::class, 'createExpressPaymentLink']);
+                Route::post('payments/express/payment-link/cancel', [InvoiceController::class, 'cancelExpressPaymentLink']);
+                Route::post('payments/express/payment-link/email', [InvoiceController::class, 'emailExpressPaymentLink']);
                 Route::post('payments/express/terminal-intent', [InvoiceController::class, 'createExpressTerminalIntent']);
 
 

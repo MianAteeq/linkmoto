@@ -1449,12 +1449,55 @@ class InvoiceController extends Controller
                 ->orderByDesc('id');
 
             $transactions = $query->get();
-            $txById = $transactions->keyBy('id');
 
             $metaLogsByTxId = Log::where('type', 'PaymentMeta')
                 ->whereIn('type_id', $transactions->pluck('id')->all())
                 ->get()
                 ->keyBy('type_id');
+
+            // Auto-sync any Awaiting Payment links with Stripe Checkout Session status
+            $connectAccountForSync = null;
+            $stripeForSync = null;
+            foreach ($transactions as $t) {
+                $metaLog = $metaLogsByTxId->get($t->id);
+                if (!$metaLog) {
+                    continue;
+                }
+                $decoded = json_decode((string) $metaLog->event_detail, true);
+                if (!is_array($decoded)) {
+                    continue;
+                }
+                if (($decoded['link_status'] ?? '') === 'Awaiting Payment' && !empty($decoded['session_id'])) {
+                    try {
+                        if ($connectAccountForSync === null) {
+                            $connectAccountForSync = $this->resolveConnectAccount($venderId);
+                        }
+                        if ($connectAccountForSync) {
+                            if ($stripeForSync === null) {
+                                $stripeForSync = app(\App\Services\Commercial\StripeConnect::class)->client();
+                            }
+                            $session = $stripeForSync->checkout->sessions->retrieve(
+                                $decoded['session_id'],
+                                [],
+                                ['stripe_account' => $connectAccountForSync->stripe_account_id]
+                            );
+                            if (($session->payment_status ?? '') === 'paid') {
+                                $decoded['link_status'] = 'Paid';
+                                $t->payment_ref = (string) ($session->payment_intent ?: $session->id);
+                                $t->save();
+                                $metaLog->event_detail = json_encode($decoded);
+                                $metaLog->save();
+                            } elseif (($session->status ?? '') === 'expired') {
+                                $decoded['link_status'] = 'Cancelled';
+                                $metaLog->event_detail = json_encode($decoded);
+                                $metaLog->save();
+                            }
+                        }
+                    } catch (\Throwable $e) {
+                        // Ignore transient Stripe sync failures during list fetch
+                    }
+                }
+            }
 
             $refundTotalsByOriginalId = [];
             $refundsByOriginalId = [];
@@ -1495,7 +1538,7 @@ class InvoiceController extends Controller
                 $refundedAmount = round((float) ($refundTotalsByOriginalId[$tx->id] ?? 0.0), 2);
                 $refundStatus = null;
                 if ($amount > 0 && $refundedAmount > 0) {
-                    $refundStatus = $refundedAmount >= $amount ? 'Refunded' : 'Partially Refunded';
+                    $refundStatus = $refundedAmount >= $amount ? 'Fully Refunded' : 'Partially Refunded';
                 }
 
                 $meta = [];
@@ -1517,10 +1560,13 @@ class InvoiceController extends Controller
                     'payment_method' => $method ?: 'Manual',
                     'amount' => abs($amount),
                     'raw_amount' => $amount,
-                    'payment_ref' => $tx->payment_ref,
+                    'payment_ref' => !empty($meta['stripe_refund_id']) ? $meta['stripe_refund_id'] : $tx->payment_ref,
                     'category' => $category,
                     'refund_status' => $refundStatus,
                     'refunded_amount' => $refundedAmount,
+                    'link_url' => $meta['link_url'] ?? null,
+                    'session_id' => $meta['session_id'] ?? null,
+                    'link_status' => $meta['link_status'] ?? null,
                     'contact_name' => $meta['contact_name'] ?? null,
                     'contact_number' => $meta['contact_number'] ?? null,
                     'vehicle_vrm' => $meta['vehicle_vrm'] ?? null,
@@ -1548,12 +1594,13 @@ class InvoiceController extends Controller
                 $item = $formattedById[$tx->id];
                 $item['refunds'] = $refundsByOriginalId[$tx->id] ?? [];
                 if ($item['category'] === 'Refund' && str_starts_with((string) ($tx->payment_ref ?? ''), 'REF-')) {
-                    $origId = (int) substr((string) $tx->payment_ref, 4);
+                    $origId = (int) substr((string) ($tx->payment_ref ?? ''), 4);
                     $orig = $formattedById[$origId] ?? null;
-                    $item['original_payment'] = $orig;
                     if ($orig) {
+                        $orig['refunds'] = $refundsByOriginalId[$origId] ?? [];
                         $item['payment_type'] = $orig['category'] ?? $item['payment_type'];
                     }
+                    $item['original_payment'] = $orig;
                 } else {
                     $item['original_payment'] = null;
                 }
@@ -1699,9 +1746,35 @@ class InvoiceController extends Controller
         $origCategory = (!$original->invoice_id || str_contains($origTypeLower, 'express'))
             ? 'Express'
             : ((strtoupper((string) $original->payment_method) === 'DEPOSIT' || str_contains($origTypeLower, 'deposit')) ? 'Deposit' : 'Invoice');
+        $origPayNo = 'PAY-TRU' . str_pad((string) $txTradingId, 5, '0', STR_PAD_LEFT)
+            . '-' . str_pad((string) $original->id, 5, '0', STR_PAD_LEFT);
         $reason = trim((string) ($request->input('reason') ?? ''));
         if ($reason === '') {
-            $reason = $origCategory === 'Express' ? 'Express Payment' : 'Refund';
+            if ($origCategory === 'Express' && strcasecmp((string) $original->payment_method, 'Payment Link') === 0) {
+                $reason = "Refund {$origPayNo}";
+            } else {
+                $reason = $origCategory === 'Express' ? 'Express Payment' : 'Refund';
+            }
+        }
+
+        $stripeRefundId = null;
+        if (str_starts_with((string) ($original->payment_ref ?? ''), 'pi_')) {
+            $connectAccount = $this->resolveConnectAccount($venderId);
+            if ($connectAccount) {
+                try {
+                    $stripe = app(\App\Services\Commercial\StripeConnect::class)->client();
+                    $stripeRefund = $stripe->refunds->create([
+                        'payment_intent' => (string) $original->payment_ref,
+                        'amount' => (int) round($refundAmount * 100),
+                    ], ['stripe_account' => $connectAccount->stripe_account_id]);
+                    $stripeRefundId = (string) ($stripeRefund->id ?? '');
+                } catch (\Throwable $e) {
+                    return response()->json([
+                        'status' => false,
+                        'message' => 'Stripe refund failed: ' . $e->getMessage(),
+                    ], 422);
+                }
+            }
         }
 
         $refundTx = BookingTransaction::create([
@@ -1726,10 +1799,8 @@ class InvoiceController extends Controller
 
         $refundPayNo = 'PAY-TRU' . str_pad((string) $txTradingId, 5, '0', STR_PAD_LEFT)
             . '-' . str_pad((string) $refundTx->id, 5, '0', STR_PAD_LEFT);
-        $origPayNo = 'PAY-TRU' . str_pad((string) $txTradingId, 5, '0', STR_PAD_LEFT)
-            . '-' . str_pad((string) $original->id, 5, '0', STR_PAD_LEFT);
         $newTotalRefunded = round($alreadyRefundedAbs + $refundAmount, 2);
-        $refundStatusLabel = $newTotalRefunded >= (float) $original->amount ? 'Refunded' : 'Partially Refunded';
+        $refundStatusLabel = $newTotalRefunded >= (float) $original->amount ? 'Fully Refunded' : 'Partially Refunded';
 
         $latestLog = Log::orderByDesc('id')->first();
         $nextLogSeq = ($latestLog ? $latestLog->id + 1 : 1);
@@ -1757,37 +1828,75 @@ class InvoiceController extends Controller
             'event_detail' => "Payment {$refundPayNo} added, Refund (Payment Type), {$method} (Payment Method), -£" . number_format($refundAmount, 2) . ' (Amount).',
             'type_id' => $refundTx->id,
         ]);
+        $refundMeta = array_filter([
+            'reason' => $reason,
+            'stripe_refund_id' => $stripeRefundId,
+        ], fn ($v) => $v !== null && $v !== '');
         Log::saveLog((object) [
             'log_no' => 'LOG-META-' . $refundTx->id,
             'user_id' => $user->id,
             'type' => 'PaymentMeta',
             'event' => 'Payment Description',
-            'event_detail' => json_encode(['reason' => $reason]),
+            'event_detail' => json_encode($refundMeta),
             'type_id' => $refundTx->id,
         ]);
+
+        $origMeta = [];
+        if ($origMetaLog = Log::where('type', 'PaymentMeta')->where('type_id', $original->id)->first()) {
+            $decodedOrigMeta = json_decode((string) $origMetaLog->event_detail, true);
+            if (is_array($decodedOrigMeta)) {
+                $origMeta = $decodedOrigMeta;
+            }
+        }
+
+        $refundSummary = [
+            'id' => $refundTx->id,
+            'pay_no' => $refundPayNo,
+            'invoice_id' => $refundTx->invoice_id,
+            'invoice_no' => $original->invoice?->invoice_no,
+            'payment_date' => $refundTx->payment_date,
+            'date_time_display' => $refundTx->created_at
+                ? \Carbon\Carbon::parse($refundTx->created_at)->format('j M Y, H:i:s')
+                : '',
+            'payment_type' => $origCategory,
+            'payment_method' => $method,
+            'amount' => abs($refundAmount),
+            'raw_amount' => -abs($refundAmount),
+            'payment_ref' => $stripeRefundId ?: '',
+            'category' => 'Refund',
+            'refund_status' => null,
+            'refunded_amount' => 0,
+            'reason' => $reason,
+        ];
+
+        $allOriginalRefunds = BookingTransaction::where('vender_id', $venderId)
+            ->where('payment_ref', 'REF-' . $original->id)
+            ->orderByDesc('id')
+            ->get()
+            ->map(function (BookingTransaction $rt) use ($txTradingId, $origCategory) {
+                $rPayNo = 'PAY-TRU' . str_pad((string) $txTradingId, 5, '0', STR_PAD_LEFT)
+                    . '-' . str_pad((string) $rt->id, 5, '0', STR_PAD_LEFT);
+                return [
+                    'id' => $rt->id,
+                    'pay_no' => $rPayNo,
+                    'date_time_display' => $rt->created_at
+                        ? \Carbon\Carbon::parse($rt->created_at)->format('j M Y, H:i:s')
+                        : '',
+                    'payment_type' => $origCategory,
+                    'payment_method' => $rt->payment_method ?: 'Manual',
+                    'amount' => abs((float) $rt->amount),
+                    'raw_amount' => (float) $rt->amount,
+                    'category' => 'Refund',
+                ];
+            })
+            ->values()
+            ->all();
 
         return response()->json([
             'status' => true,
             'refund' => $refundTx,
             'refund_status' => $refundStatusLabel,
-            'formatted_refund' => [
-                'id' => $refundTx->id,
-                'pay_no' => $refundPayNo,
-                'invoice_id' => $refundTx->invoice_id,
-                'invoice_no' => $original->invoice?->invoice_no,
-                'payment_date' => $refundTx->payment_date,
-                'date_time_display' => $refundTx->created_at
-                    ? \Carbon\Carbon::parse($refundTx->created_at)->format('j M Y, H:i:s')
-                    : '',
-                'payment_type' => $origCategory,
-                'payment_method' => $method,
-                'amount' => abs($refundAmount),
-                'raw_amount' => -abs($refundAmount),
-                'payment_ref' => '',
-                'category' => 'Refund',
-                'refund_status' => null,
-                'refunded_amount' => 0,
-                'reason' => $reason,
+            'formatted_refund' => array_merge($refundSummary, [
                 'original_payment' => [
                     'id' => $original->id,
                     'pay_no' => $origPayNo,
@@ -1805,8 +1914,20 @@ class InvoiceController extends Controller
                     'category' => $origCategory,
                     'refund_status' => $refundStatusLabel,
                     'refunded_amount' => $newTotalRefunded,
+                    'link_url' => $origMeta['link_url'] ?? null,
+                    'session_id' => $origMeta['session_id'] ?? null,
+                    'link_status' => $origMeta['link_status'] ?? null,
+                    'contact_name' => $origMeta['contact_name'] ?? null,
+                    'contact_number' => $origMeta['contact_number'] ?? null,
+                    'vehicle_vrm' => $origMeta['vehicle_vrm'] ?? null,
+                    'vehicle_make' => $origMeta['vehicle_make'] ?? null,
+                    'vehicle_model' => $origMeta['vehicle_model'] ?? null,
+                    'reason' => !empty($origMeta['reason'])
+                        ? $origMeta['reason']
+                        : ($origCategory === 'Express' ? 'Express Payment' : ($original->payment_type ?: $origCategory)),
+                    'refunds' => $allOriginalRefunds,
                 ],
-            ],
+            ]),
             'message' => 'Refund issued successfully.',
         ]);
     }
@@ -1927,8 +2048,15 @@ class InvoiceController extends Controller
     {
         $validator = \Validator::make($request->all(), [
             'amount' => ['required', 'numeric', 'gt:0'],
+            'payment_date' => ['nullable', 'date'],
             'email' => ['nullable', 'email'],
             'description' => ['nullable', 'string', 'max:255'],
+            'contact_name' => ['nullable', 'string', 'max:255'],
+            'contact_number' => ['nullable', 'string', 'max:50'],
+            'vehicle_vrm' => ['nullable', 'string', 'max:50'],
+            'vehicle_make' => ['nullable', 'string', 'max:100'],
+            'vehicle_model' => ['nullable', 'string', 'max:100'],
+            'reason' => ['nullable', 'string', 'max:100'],
         ]);
 
         if ($validator->fails()) {
@@ -1940,6 +2068,7 @@ class InvoiceController extends Controller
 
         $user = $request->user();
         $venderId = $this->resolveVenderId($user);
+        $tradingId = (int) ($user->default_trading_unit ?? 0);
         $connectAccount = $this->resolveConnectAccount($venderId);
         if (!$connectAccount) {
             return response()->json([
@@ -1950,8 +2079,11 @@ class InvoiceController extends Controller
 
         $amount = round((float) $request->input('amount'), 2);
         $grossMinor = (int) round($amount * 100);
-        $description = trim((string) ($request->input('description') ?: 'Express Payment'));
+        $reason = trim((string) ($request->input('reason') ?: $request->input('description') ?: 'Express Payment'));
         $customerEmail = trim((string) ($request->input('email') ?? ''));
+        $paymentDate = $request->input('payment_date')
+            ? \Carbon\Carbon::parse($request->input('payment_date'))->toDateString()
+            : \Carbon\Carbon::now()->toDateString();
 
         $stripe = app(\App\Services\Commercial\StripeConnect::class)->client();
         $session = $stripe->checkout->sessions->create([
@@ -1960,14 +2092,14 @@ class InvoiceController extends Controller
                 'price_data' => [
                     'currency' => 'gbp',
                     'unit_amount' => $grossMinor,
-                    'product_data' => ['name' => $description],
+                    'product_data' => ['name' => $reason],
                 ],
                 'quantity' => 1,
             ]],
             'payment_intent_data' => [
                 'metadata' => [
                     'express_payment' => '1',
-                    'trade_unit_id' => (string) ($user->default_trading_unit ?? ''),
+                    'trade_unit_id' => (string) $tradingId,
                     'business_id' => (string) $venderId,
                     'channel' => 'payment_link',
                 ],
@@ -1977,11 +2109,227 @@ class InvoiceController extends Controller
             'cancel_url' => route('vender.invoice.payment-link.cancel'),
         ], ['stripe_account' => $connectAccount->stripe_account_id]);
 
+        $lastPay = BookingTransaction::orderByDesc('id')->first();
+        $payNo = 'PAY-SVP' . str_pad((string) $venderId, 5, '0', STR_PAD_LEFT)
+            . '-' . str_pad((string) ($lastPay ? $lastPay->id + 1 : 1), 5, '0', STR_PAD_LEFT);
+
+        $tx = BookingTransaction::create([
+            'vender_id' => $venderId,
+            'pay_no' => $payNo,
+            'invoice_id' => null,
+            'payment_date' => $paymentDate,
+            'payment_type' => 'Express Payment',
+            'payment_method' => 'Payment Link',
+            'amount' => $amount,
+            'payment_ref' => '',
+        ]);
+
+        $meta = array_filter([
+            'contact_name' => trim((string) ($request->input('contact_name') ?? '')),
+            'contact_number' => trim((string) ($request->input('contact_number') ?? '')),
+            'vehicle_vrm' => strtoupper(trim((string) ($request->input('vehicle_vrm') ?? ''))),
+            'vehicle_make' => trim((string) ($request->input('vehicle_make') ?? '')),
+            'vehicle_model' => trim((string) ($request->input('vehicle_model') ?? '')),
+            'reason' => $reason,
+            'link_url' => (string) $session->url,
+            'session_id' => (string) $session->id,
+            'link_status' => 'Awaiting Payment',
+        ], fn ($v) => $v !== '');
+
+        $truPayNo = 'PAY-TRU' . str_pad((string) $tradingId, 5, '0', STR_PAD_LEFT)
+            . '-' . str_pad((string) $tx->id, 5, '0', STR_PAD_LEFT);
+        $latestLog = Log::orderByDesc('id')->first();
+        $nextLogSeq = ($latestLog ? $latestLog->id + 1 : 1);
+
+        Log::saveLog((object) [
+            'log_no' => 'LOG-TRU' . str_pad((string) $tradingId, 5, '0', STR_PAD_LEFT) . '-' . str_pad((string) $nextLogSeq, 5, '0', STR_PAD_LEFT),
+            'user_id' => $user->id,
+            'type' => 'Payment',
+            'event' => 'Payment Added',
+            'event_detail' => "Payment {$truPayNo} added, Express (Payment Type), Payment Link (Payment Method), £" . number_format($amount, 2) . ' (Amount).',
+            'type_id' => $tx->id,
+        ]);
+
+        Log::saveLog((object) [
+            'log_no' => 'LOG-META-' . $tx->id,
+            'user_id' => $user->id,
+            'type' => 'PaymentMeta',
+            'event' => 'Payment Description',
+            'event_detail' => json_encode($meta),
+            'type_id' => $tx->id,
+        ]);
+
         return response()->json([
             'status' => true,
             'url' => $session->url,
             'session_id' => $session->id,
             'amount_minor' => $grossMinor,
+            'payment' => $tx,
+            'formatted_payment' => [
+                'id' => $tx->id,
+                'pay_no' => $truPayNo,
+                'invoice_id' => null,
+                'invoice_no' => null,
+                'payment_date' => $tx->payment_date,
+                'date_time_display' => $tx->created_at
+                    ? \Carbon\Carbon::parse($tx->created_at)->format('j M Y, H:i:s')
+                    : '',
+                'payment_type' => $tx->payment_type,
+                'payment_method' => 'Payment Link',
+                'amount' => abs($amount),
+                'raw_amount' => $amount,
+                'payment_ref' => '',
+                'category' => 'Express',
+                'refund_status' => null,
+                'refunded_amount' => 0,
+                'link_url' => $meta['link_url'],
+                'session_id' => $meta['session_id'],
+                'link_status' => 'Awaiting Payment',
+                'contact_name' => $meta['contact_name'] ?? null,
+                'contact_number' => $meta['contact_number'] ?? null,
+                'vehicle_vrm' => $meta['vehicle_vrm'] ?? null,
+                'vehicle_make' => $meta['vehicle_make'] ?? null,
+                'vehicle_model' => $meta['vehicle_model'] ?? null,
+                'reason' => $meta['reason'] ?? 'Express Payment',
+            ],
+        ]);
+    }
+
+    public function cancelExpressPaymentLink(Request $request)
+    {
+        $validator = \Validator::make($request->all(), [
+            'payment_id' => ['required', 'integer'],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'status' => false,
+                'message' => $validator->errors()->first(),
+            ], 422);
+        }
+
+        $user = $request->user();
+        $venderId = $this->resolveVenderId($user);
+        $tradingId = (int) ($user->default_trading_unit ?? 0);
+
+        $tx = BookingTransaction::where('vender_id', $venderId)->find($request->integer('payment_id'));
+        if (!$tx) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Payment not found.',
+            ], 404);
+        }
+
+        $metaLog = Log::where('type', 'PaymentMeta')->where('type_id', $tx->id)->first();
+        $meta = $metaLog ? (json_decode((string) $metaLog->event_detail, true) ?: []) : [];
+        $sessionId = $meta['session_id'] ?? null;
+
+        if ($sessionId) {
+            $connectAccount = $this->resolveConnectAccount($venderId);
+            if ($connectAccount) {
+                try {
+                    $stripe = app(\App\Services\Commercial\StripeConnect::class)->client();
+                    $stripe->checkout->sessions->expire(
+                        $sessionId,
+                        [],
+                        ['stripe_account' => $connectAccount->stripe_account_id]
+                    );
+                } catch (\Throwable $e) {
+                    // Session may already be expired or completed
+                }
+            }
+        }
+
+        $meta['link_status'] = 'Cancelled';
+        if ($metaLog) {
+            $metaLog->event_detail = json_encode($meta);
+            $metaLog->save();
+        } else {
+            Log::saveLog((object) [
+                'log_no' => 'LOG-META-' . $tx->id,
+                'user_id' => $user->id,
+                'type' => 'PaymentMeta',
+                'event' => 'Payment Description',
+                'event_detail' => json_encode($meta),
+                'type_id' => $tx->id,
+            ]);
+        }
+
+        $latestLog = Log::orderByDesc('id')->first();
+        $nextLogSeq = ($latestLog ? $latestLog->id + 1 : 1);
+        $truPayNo = 'PAY-TRU' . str_pad((string) $tradingId, 5, '0', STR_PAD_LEFT)
+            . '-' . str_pad((string) $tx->id, 5, '0', STR_PAD_LEFT);
+        Log::saveLog((object) [
+            'log_no' => 'LOG-TRU' . str_pad((string) $tradingId, 5, '0', STR_PAD_LEFT) . '-' . str_pad((string) $nextLogSeq, 5, '0', STR_PAD_LEFT),
+            'user_id' => $user->id,
+            'type' => 'Payment',
+            'event' => 'Payment Link Cancelled',
+            'event_detail' => "Payment Link {$truPayNo} cancelled.",
+            'type_id' => $tx->id,
+        ]);
+
+        return response()->json([
+            'status' => true,
+            'link_status' => 'Cancelled',
+            'message' => 'Payment link cancelled.',
+        ]);
+    }
+
+    public function emailExpressPaymentLink(Request $request)
+    {
+        $validator = \Validator::make($request->all(), [
+            'payment_id' => ['required', 'integer'],
+            'email' => ['required', 'email'],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'status' => false,
+                'message' => $validator->errors()->first(),
+            ], 422);
+        }
+
+        $user = $request->user();
+        $venderId = $this->resolveVenderId($user);
+        $tx = BookingTransaction::where('vender_id', $venderId)->find($request->integer('payment_id'));
+        if (!$tx) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Payment not found.',
+            ], 404);
+        }
+
+        $metaLog = Log::where('type', 'PaymentMeta')->where('type_id', $tx->id)->first();
+        $meta = $metaLog ? (json_decode((string) $metaLog->event_detail, true) ?: []) : [];
+        $linkUrl = (string) ($meta['link_url'] ?? '');
+        if ($linkUrl === '') {
+            return response()->json([
+                'status' => false,
+                'message' => 'Payment link URL not found.',
+            ], 422);
+        }
+
+        $email = trim((string) $request->input('email'));
+        $amountFormatted = '£' . number_format(abs((float) $tx->amount), 2);
+        $reason = (string) ($meta['reason'] ?? 'Express Payment');
+
+        try {
+            Mail::raw(
+                "Please complete your payment of {$amountFormatted} ({$reason}) using the link below:\n\n{$linkUrl}",
+                function ($message) use ($email, $amountFormatted) {
+                    $message->to($email)->subject("Payment Link - {$amountFormatted}");
+                }
+            );
+        } catch (\Throwable $e) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Failed to send email: ' . $e->getMessage(),
+            ], 500);
+        }
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Payment link emailed successfully.',
         ]);
     }
 
