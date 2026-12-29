@@ -1450,6 +1450,11 @@ class InvoiceController extends Controller
 
             $transactions = $query->get();
 
+            $metaLogsByTxId = Log::where('type', 'PaymentMeta')
+                ->whereIn('type_id', $transactions->pluck('id')->all())
+                ->get()
+                ->keyBy('type_id');
+
             $refundTotalsByOriginalId = [];
             foreach ($transactions as $t) {
                 if ((float) $t->amount < 0 && str_starts_with((string) ($t->payment_ref ?? ''), 'REF-')) {
@@ -1491,6 +1496,14 @@ class InvoiceController extends Controller
                     $refundStatus = $refundedAmount >= $amount ? 'Refunded' : 'Partially Refunded';
                 }
 
+                $meta = [];
+                if ($metaLog = $metaLogsByTxId->get($tx->id)) {
+                    $decoded = json_decode((string) $metaLog->event_detail, true);
+                    if (is_array($decoded)) {
+                        $meta = $decoded;
+                    }
+                }
+
                 return [
                     'id' => $tx->id,
                     'pay_no' => $payNo,
@@ -1506,7 +1519,14 @@ class InvoiceController extends Controller
                     'category' => $category,
                     'refund_status' => $refundStatus,
                     'refunded_amount' => $refundedAmount,
-                    'reason' => $category === 'Express' ? 'Express Payment' : ($tx->payment_type ?: $category),
+                    'contact_name' => $meta['contact_name'] ?? null,
+                    'contact_number' => $meta['contact_number'] ?? null,
+                    'vehicle_vrm' => $meta['vehicle_vrm'] ?? null,
+                    'vehicle_make' => $meta['vehicle_make'] ?? null,
+                    'vehicle_model' => $meta['vehicle_model'] ?? null,
+                    'reason' => !empty($meta['reason'])
+                        ? $meta['reason']
+                        : ($category === 'Express' ? 'Express Payment' : ($tx->payment_type ?: $category)),
                 ];
             })->values();
 
@@ -1702,6 +1722,12 @@ class InvoiceController extends Controller
             'payment_date' => ['required', 'date'],
             'payment_method' => ['required', 'string', 'max:100'],
             'payment_ref' => ['nullable', 'string', 'max:255'],
+            'contact_name' => ['nullable', 'string', 'max:255'],
+            'contact_number' => ['nullable', 'string', 'max:50'],
+            'vehicle_vrm' => ['nullable', 'string', 'max:50'],
+            'vehicle_make' => ['nullable', 'string', 'max:100'],
+            'vehicle_model' => ['nullable', 'string', 'max:100'],
+            'reason' => ['nullable', 'string', 'max:100'],
         ]);
 
         if ($validator->fails()) {
@@ -1713,9 +1739,13 @@ class InvoiceController extends Controller
 
         $user = $request->user();
         $venderId = $this->resolveVenderId($user);
+        $tradingId = (int) ($user->default_trading_unit ?? 0);
         $lastPay = BookingTransaction::orderByDesc('id')->first();
         $payNo = 'PAY-SVP' . str_pad((string) $venderId, 5, '0', STR_PAD_LEFT)
             . '-' . str_pad((string) ($lastPay ? $lastPay->id + 1 : 1), 5, '0', STR_PAD_LEFT);
+
+        $amount = round((float) $request->input('amount'), 2);
+        $method = $request->input('payment_method');
 
         $tx = BookingTransaction::create([
             'vender_id' => $venderId,
@@ -1723,9 +1753,47 @@ class InvoiceController extends Controller
             'invoice_id' => null,
             'payment_date' => $request->input('payment_date'),
             'payment_type' => 'Express Payment',
-            'payment_method' => $request->input('payment_method'),
-            'amount' => round((float) $request->input('amount'), 2),
+            'payment_method' => $method,
+            'amount' => $amount,
             'payment_ref' => (string) ($request->input('payment_ref') ?? ''),
+        ]);
+
+        $meta = array_filter([
+            'contact_name' => trim((string) ($request->input('contact_name') ?? '')),
+            'contact_number' => trim((string) ($request->input('contact_number') ?? '')),
+            'vehicle_vrm' => strtoupper(trim((string) ($request->input('vehicle_vrm') ?? ''))),
+            'vehicle_make' => trim((string) ($request->input('vehicle_make') ?? '')),
+            'vehicle_model' => trim((string) ($request->input('vehicle_model') ?? '')),
+            'reason' => trim((string) ($request->input('reason') ?? '')),
+        ], fn ($v) => $v !== '');
+
+        if (empty($meta)) {
+            $meta['reason'] = 'Express Payment';
+        } elseif (empty($meta['reason'])) {
+            $meta['reason'] = 'Express Payment';
+        }
+
+        $truPayNo = 'PAY-TRU' . str_pad((string) $tradingId, 5, '0', STR_PAD_LEFT)
+            . '-' . str_pad((string) $tx->id, 5, '0', STR_PAD_LEFT);
+        $latestLog = Log::orderByDesc('id')->first();
+        $nextLogSeq = ($latestLog ? $latestLog->id + 1 : 1);
+
+        Log::saveLog((object) [
+            'log_no' => 'LOG-TRU' . str_pad((string) $tradingId, 5, '0', STR_PAD_LEFT) . '-' . str_pad((string) $nextLogSeq, 5, '0', STR_PAD_LEFT),
+            'user_id' => $user->id,
+            'type' => 'Payment',
+            'event' => 'Payment Added',
+            'event_detail' => "Payment {$truPayNo} added, Express (Payment Type), {$method} (Payment Method), £" . number_format($amount, 2) . ' (Amount).',
+            'type_id' => $tx->id,
+        ]);
+
+        Log::saveLog((object) [
+            'log_no' => 'LOG-META-' . $tx->id,
+            'user_id' => $user->id,
+            'type' => 'PaymentMeta',
+            'event' => 'Payment Description',
+            'event_detail' => json_encode($meta),
+            'type_id' => $tx->id,
         ]);
 
         return response()->json([
