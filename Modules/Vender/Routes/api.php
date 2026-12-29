@@ -219,6 +219,10 @@ Route::group(['middleware' => ['cors']], function () {
                 Route::post('invoice/terminal/payment-intent', [InvoiceController::class, 'createTerminalPaymentIntent']);
                 Route::post('invoice/terminal/confirm', [InvoiceController::class, 'confirmTerminalPayment']);
                 Route::post('void/invoice', [InvoiceController::class, 'voidInvoice']);
+                Route::post('payments/fetch', [InvoiceController::class, 'getPayments']);
+                Route::post('payments/express/manual', [InvoiceController::class, 'recordExpressManualPayment']);
+                Route::post('payments/express/payment-link', [InvoiceController::class, 'createExpressPaymentLink']);
+                Route::post('payments/express/terminal-intent', [InvoiceController::class, 'createExpressTerminalIntent']);
 
 
                 /************  Profile Controller   ***************/

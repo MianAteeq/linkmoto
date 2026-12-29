@@ -3,6 +3,7 @@
 namespace Modules\Vender\Http\Controllers\Api;
 
 use Exception;
+use Carbon\Carbon;
 use App\Models\Log;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -25,6 +26,7 @@ use Modules\Vender\Entities\ContactDetail;
 use Illuminate\Contracts\Support\Renderable;
 use Modules\Admin\Entities\TransmissionType;
 use Modules\Vender\Entities\BookingJobRequest;
+use Modules\Vender\Entities\BookingTransaction;
 use Modules\Vender\Entities\CustomNotification;
 
 class HelperController extends Controller
@@ -441,16 +443,72 @@ class HelperController extends Controller
             $cancelled_job = Booking::where('vender_id', $vender_id)->where('trading_id', $trading_id)->whereIn('status', ['CANCELLED'])->where('job_id', 0)->orderBy('id', 'desc')->count();
             $total_invoices = Invoice::where('vender_id', $vender_id)->where('trading_id', $trading_id)->count();
 
+            $quotes_todo = Quotation::where('vender_id', $vender_id)->where('trading_id', $trading_id)
+                ->whereIn('status', ['DRAFT', 'REQUEST_FOR_PRICE', 'BEING_PREPARED'])->count();
+            $quotes_pending = Quotation::where('vender_id', $vender_id)->where('trading_id', $trading_id)
+                ->whereIn('status', ['PRICED', 'REQUEST_FOR_INFO', 'REQUEST_FOR_AMENDMENT'])->count();
+
+            $now = Carbon::now('Europe/London');
+            $todayDate = $now->toDateString();
+            $todayBookings = Booking::where('vender_id', $vender_id)->where('trading_id', $trading_id)
+                ->whereIn('status', ['BOOKED'])
+                ->whereDate('booking_date', $todayDate)
+                ->get(['id', 'booking_time']);
+            $bookings_today = $todayBookings->count();
+
+            $nextBookingTime = null;
+            $upcomingTimes = $todayBookings->map(function ($b) use ($todayDate) {
+                if (empty($b->booking_time)) {
+                    return null;
+                }
+                try {
+                    return Carbon::parse($todayDate . ' ' . $b->booking_time, 'Europe/London');
+                } catch (\Throwable $e) {
+                    return null;
+                }
+            })->filter()->sortBy(fn ($dt) => $dt->timestamp)->values();
+
+            if ($upcomingTimes->isNotEmpty()) {
+                $nextUpcoming = $upcomingTimes->first(fn ($dt) => $dt->greaterThanOrEqualTo($now)) ?? $upcomingTimes->first();
+                $nextBookingTime = $nextUpcoming->format('H:i');
+            }
+
+            $dueInvoices = Invoice::with('payments')
+                ->where('vender_id', $vender_id)
+                ->where('trading_id', $trading_id)
+                ->where('status', 'DUE')
+                ->get();
+            $unpaid_invoices_count = $dueInvoices->count();
+            $invoices_due_amount = round($dueInvoices->sum(function ($inv) {
+                $paid = $inv->payments ? (float) $inv->payments->sum('amount') : 0.0;
+                return max(0.0, (float) $inv->total - $paid);
+            }), 2);
+
+            $weekStart = $now->copy()->startOfWeek()->toDateString();
+            $weekEnd = $now->copy()->endOfWeek()->toDateString();
+            $payments_this_week = round((float) BookingTransaction::where('vender_id', $vender_id)
+                ->whereHas('invoice', fn ($q) => $q->where('trading_id', $trading_id))
+                ->whereDate('payment_date', '>=', $weekStart)
+                ->whereDate('payment_date', '<=', $weekEnd)
+                ->sum('amount'), 2);
+
             return response()->json([
                 'status' => true,
                 'vender_id' => $vender_id,
                 'total_quotations' => $quotations,
+                'quotes_todo' => $quotes_todo,
+                'quotes_pending' => $quotes_pending,
                 'total_bookings' => $bookings + $cancelled_job,
+                'bookings_today' => $bookings_today,
+                'next_booking_time' => $nextBookingTime,
                 'total_inprogress_bookings' => $booking_actives,
                 'total_completed_bookings' => $complete_bookings,
                 'total_past_jobs' => $past_bookings + $cancelled_jobs,
                 'total_queues' => $total_queues,
                 'total_invoice' => $total_invoices,
+                'unpaid_invoices_count' => $unpaid_invoices_count,
+                'invoices_due_amount' => $invoices_due_amount,
+                'payments_this_week' => $payments_this_week,
                 'total_contacts' => ContactDetail::where('vender_id', $vender_id)->where('contact_no', '!=', null)->count(),
                 'total_vehicles' => Vehicle::where('vender_id', $vender_id)->where('vehicle_no', '!=', null)->count(),
                 'message' => "Fetch Menu Successfully",

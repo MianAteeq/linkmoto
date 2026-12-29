@@ -1329,11 +1329,41 @@ class InvoiceController extends Controller
     private function recordConnectIntentSettlement(\Stripe\StripeClient $stripe, object $intent, ?string $stripeAccountId = null): bool
     {
         $invoiceId = (int) ($intent->metadata->invoice_id ?? 0);
+        $isExpress = ((string) ($intent->metadata->express_payment ?? '')) === '1';
+        $amountMinor = (int) ($intent->amount_received ?: ($intent->amount ?? 0));
+
+        if ($invoiceId <= 0 && $isExpress) {
+            $venderId = (int) ($intent->metadata->business_id ?? 0);
+            if ($venderId <= 0) {
+                return false;
+            }
+            $method = ((string) ($intent->metadata->channel ?? '')) === 'stripe_terminal'
+                ? 'Tap to Pay'
+                : 'Payment Link';
+
+            \Illuminate\Support\Facades\DB::transaction(function () use ($venderId, $intent, $amountMinor, $method) {
+                if (!BookingTransaction::where('payment_ref', $intent->id)->exists()) {
+                    $latestPay = BookingTransaction::orderBy('id', 'DESC')->first();
+                    BookingTransaction::create([
+                        'vender_id' => $venderId,
+                        'pay_no' => 'PAY-SVP' . str_pad($venderId, 5, '0', STR_PAD_LEFT)
+                            . '-' . str_pad($latestPay ? $latestPay->id + 1 : 1, 5, '0', STR_PAD_LEFT),
+                        'invoice_id' => null,
+                        'payment_date' => \Carbon\Carbon::now(),
+                        'payment_type' => 'Express Payment',
+                        'payment_method' => $method,
+                        'amount' => round($amountMinor / 100, 2),
+                        'payment_ref' => $intent->id,
+                    ]);
+                }
+            });
+
+            return true;
+        }
+
         if ($invoiceId <= 0) {
             return false;
         }
-
-        $amountMinor = (int) ($intent->amount_received ?: ($intent->amount ?? 0));
         $bookingId = (int) ($intent->metadata->booking_id ?? 0);
         $chargeId = is_object($intent->latest_charge ?? null)
             ? (string) $intent->latest_charge->id
@@ -1400,6 +1430,238 @@ class InvoiceController extends Controller
             ->where('charges_enabled', true)
             ->whereNotNull('stripe_account_id')
             ->first();
+    }
+
+    public function getPayments(Request $request)
+    {
+        try {
+            $user = $request->user();
+            $venderId = $this->resolveVenderId($user);
+            $tradingId = (int) ($user->default_trading_unit ?? 0);
+
+            $query = BookingTransaction::with(['invoice.booking'])
+                ->where('vender_id', $venderId)
+                ->where(function ($q) use ($tradingId) {
+                    $q->whereNull('invoice_id')
+                        ->orWhereHas('invoice', fn ($inv) => $inv->where('trading_id', $tradingId));
+                })
+                ->orderByDesc('payment_date')
+                ->orderByDesc('id');
+
+            $transactions = $query->get();
+
+            $payments = $transactions->map(function (BookingTransaction $tx) use ($tradingId) {
+                $txTradingId = optional(optional($tx->invoice)->booking)->trading_id
+                    ?? optional($tx->invoice)->trading_id
+                    ?? $tradingId;
+                $payNo = 'PAY-TRU' . str_pad((string) $txTradingId, 5, '0', STR_PAD_LEFT)
+                    . '-' . str_pad((string) $tx->id, 5, '0', STR_PAD_LEFT);
+
+                $type = strtolower((string) ($tx->payment_type ?? ''));
+                $method = (string) ($tx->payment_method ?? '');
+                $amount = (float) ($tx->amount ?? 0);
+
+                if (str_contains($type, 'refund') || $amount < 0) {
+                    $category = 'Refund';
+                } elseif (strtoupper($method) === 'DEPOSIT' || str_contains($type, 'deposit')) {
+                    $category = 'Deposit';
+                } elseif (!$tx->invoice_id || str_contains($type, 'express')) {
+                    $category = 'Express';
+                } else {
+                    $category = 'Invoice';
+                }
+
+                $timestamp = $tx->created_at
+                    ? \Carbon\Carbon::parse($tx->created_at)->format('j M Y, H:i:s')
+                    : ($tx->payment_date ? \Carbon\Carbon::parse($tx->payment_date)->format('j M Y, H:i:s') : '');
+
+                return [
+                    'id' => $tx->id,
+                    'pay_no' => $payNo,
+                    'invoice_id' => $tx->invoice_id,
+                    'invoice_no' => $tx->invoice?->invoice_no,
+                    'payment_date' => $tx->payment_date,
+                    'date_time_display' => $timestamp,
+                    'payment_type' => $tx->payment_type,
+                    'payment_method' => $method ?: 'Manual',
+                    'amount' => abs($amount),
+                    'raw_amount' => $amount,
+                    'payment_ref' => $tx->payment_ref,
+                    'category' => $category,
+                ];
+            })->values();
+
+            return response()->json([
+                'status' => true,
+                'payments' => $payments,
+                'message' => 'Payments fetched successfully',
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'status' => false,
+                'error' => $e->getMessage(),
+                'message' => 'Error while fetching payments',
+            ], 500);
+        }
+    }
+
+    public function recordExpressManualPayment(Request $request)
+    {
+        $validator = \Validator::make($request->all(), [
+            'amount' => ['required', 'numeric', 'gt:0'],
+            'payment_date' => ['required', 'date'],
+            'payment_method' => ['required', 'string', 'max:100'],
+            'payment_ref' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'status' => false,
+                'message' => $validator->errors()->first(),
+            ], 422);
+        }
+
+        $user = $request->user();
+        $venderId = $this->resolveVenderId($user);
+        $lastPay = BookingTransaction::orderByDesc('id')->first();
+        $payNo = 'PAY-SVP' . str_pad((string) $venderId, 5, '0', STR_PAD_LEFT)
+            . '-' . str_pad((string) ($lastPay ? $lastPay->id + 1 : 1), 5, '0', STR_PAD_LEFT);
+
+        $tx = BookingTransaction::create([
+            'vender_id' => $venderId,
+            'pay_no' => $payNo,
+            'invoice_id' => null,
+            'payment_date' => $request->input('payment_date'),
+            'payment_type' => 'Express Payment',
+            'payment_method' => $request->input('payment_method'),
+            'amount' => round((float) $request->input('amount'), 2),
+            'payment_ref' => (string) ($request->input('payment_ref') ?? ''),
+        ]);
+
+        return response()->json([
+            'status' => true,
+            'payment' => $tx,
+            'message' => 'Express payment recorded successfully',
+        ]);
+    }
+
+    public function createExpressPaymentLink(Request $request)
+    {
+        $validator = \Validator::make($request->all(), [
+            'amount' => ['required', 'numeric', 'gt:0'],
+            'email' => ['nullable', 'email'],
+            'description' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'status' => false,
+                'message' => $validator->errors()->first(),
+            ], 422);
+        }
+
+        $user = $request->user();
+        $venderId = $this->resolveVenderId($user);
+        $connectAccount = $this->resolveConnectAccount($venderId);
+        if (!$connectAccount) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Please complete Stripe Connect onboarding before creating an online payment link.',
+            ], 422);
+        }
+
+        $amount = round((float) $request->input('amount'), 2);
+        $grossMinor = (int) round($amount * 100);
+        $description = trim((string) ($request->input('description') ?: 'Express Payment'));
+        $customerEmail = trim((string) ($request->input('email') ?? ''));
+
+        $stripe = app(\App\Services\Commercial\StripeConnect::class)->client();
+        $session = $stripe->checkout->sessions->create([
+            'mode' => 'payment',
+            'line_items' => [[
+                'price_data' => [
+                    'currency' => 'gbp',
+                    'unit_amount' => $grossMinor,
+                    'product_data' => ['name' => $description],
+                ],
+                'quantity' => 1,
+            ]],
+            'payment_intent_data' => [
+                'metadata' => [
+                    'express_payment' => '1',
+                    'trade_unit_id' => (string) ($user->default_trading_unit ?? ''),
+                    'business_id' => (string) $venderId,
+                    'channel' => 'payment_link',
+                ],
+            ],
+            'customer_email' => $customerEmail !== '' ? $customerEmail : null,
+            'success_url' => route('vender.invoice.payment-link.complete') . '?session_id={CHECKOUT_SESSION_ID}&account_id=' . urlencode($connectAccount->stripe_account_id),
+            'cancel_url' => route('vender.invoice.payment-link.cancel'),
+        ], ['stripe_account' => $connectAccount->stripe_account_id]);
+
+        return response()->json([
+            'status' => true,
+            'url' => $session->url,
+            'session_id' => $session->id,
+            'amount_minor' => $grossMinor,
+        ]);
+    }
+
+    public function createExpressTerminalIntent(Request $request)
+    {
+        $validator = \Validator::make($request->all(), [
+            'amount' => ['required', 'numeric', 'gt:0'],
+            'description' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'status' => false,
+                'message' => $validator->errors()->first(),
+            ], 422);
+        }
+
+        $user = $request->user();
+        $venderId = $this->resolveVenderId($user);
+        $connectAccount = $this->resolveConnectAccount($venderId);
+        if (!$connectAccount) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Please complete Stripe Connect onboarding before accepting Terminal payments.',
+            ], 422);
+        }
+
+        $amount = round((float) $request->input('amount'), 2);
+        $grossMinor = (int) round($amount * 100);
+        $description = trim((string) ($request->input('description') ?: 'Express Payment'));
+        $tradingId = (int) ($user->default_trading_unit ?? 0);
+
+        $stripe = app(\App\Services\Commercial\StripeConnect::class)->client();
+        $opts = ['stripe_account' => $connectAccount->stripe_account_id];
+        $locationId = $this->resolveTerminalLocationId($stripe, $connectAccount->stripe_account_id, $venderId, $tradingId);
+
+        $intent = $stripe->paymentIntents->create([
+            'amount' => $grossMinor,
+            'currency' => 'gbp',
+            'payment_method_types' => ['card_present'],
+            'capture_method' => 'automatic',
+            'description' => $description,
+            'metadata' => [
+                'express_payment' => '1',
+                'trade_unit_id' => (string) $tradingId,
+                'business_id' => (string) $venderId,
+                'channel' => 'stripe_terminal',
+            ],
+        ], $opts);
+
+        return response()->json([
+            'status' => true,
+            'client_secret' => $intent->client_secret,
+            'payment_intent_id' => $intent->id,
+            'location_id' => $locationId,
+            'stripe_account_id' => $connectAccount->stripe_account_id,
+            'amount_minor' => $grossMinor,
+        ]);
     }
 
     private function prepareConnectInvoiceCharge(Request $request, string $onboardingMessage)
