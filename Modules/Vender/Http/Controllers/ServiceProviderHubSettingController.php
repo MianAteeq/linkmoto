@@ -551,34 +551,34 @@ class ServiceProviderHubSettingController extends Controller
     }
     public function socialMediaSubmit(Request $request)
     {
+        $request->validate([
+            'google_rating' => ['nullable', 'numeric', 'min:0', 'max:5'],
+            'google_review_count' => ['nullable', 'integer', 'min:0'],
+            'trustpilot_rating' => ['nullable', 'numeric', 'min:0', 'max:5'],
+            'trustpilot_review_count' => ['nullable', 'integer', 'min:0'],
+        ]);
 
+        $payload = array_merge(
+            ['trading_id' => $request['id']],
+            $request->except('id', '_token')
+        );
 
+        foreach (['google_rating', 'trustpilot_rating'] as $col) {
+            $payload[$col] = ($request->filled($col)) ? round((float) $request->input($col), 1) : null;
+        }
+        foreach (['google_review_count', 'trustpilot_review_count'] as $col) {
+            $payload[$col] = ($request->filled($col)) ? (int) $request->input($col) : null;
+        }
 
         $hub_setting = TradingUnitHubProfile::where('trading_id', $request['id'])->first();
 
         if (isset($hub_setting)) {
-
-            TradingUnitHubProfile::find($hub_setting['id'])->update([
-
-                'trading_id' => $request['id'],
-
-                ...$request->except('id', '_token')
-
-            ]);
+            TradingUnitHubProfile::find($hub_setting['id'])->update($payload);
         } else {
-
-            TradingUnitHubProfile::create([
-
-                'trading_id' => $request['id'],
-
-                ...$request->except('id', '_token')
-
-            ]);
+            TradingUnitHubProfile::create($payload);
         }
 
-
-
-        return  redirect()->route('vender.service.provider.trading.unit.app.setting', $request['id']);
+        return redirect()->route('vender.service.provider.trading.unit.app.setting', $request['id']);
     }
 
     public function onlineStatusSubmit(Request $request)

@@ -282,6 +282,22 @@ class ProviderDiscoveryController extends Controller
             trim("{$site->city} {$site->postcode}"),
         ])) : null;
         $services = $unit->job_types->map(fn ($job) => $job->job_type->name ?? null)->filter()->unique()->values()->all();
+        $hubSetting = $unit->hub_setting;
+        $cardRatings = [];
+        if ($hubSetting && $hubSetting->google_rating !== null) {
+            $cardRatings[] = [
+                'source' => 'Google',
+                'score' => number_format((float) $hubSetting->google_rating, 1),
+                'count' => '(' . (int) ($hubSetting->google_review_count ?? 0) . ')',
+            ];
+        }
+        if ($hubSetting && $hubSetting->trustpilot_rating !== null) {
+            $cardRatings[] = [
+                'source' => 'Trustpilot',
+                'score' => number_format((float) $hubSetting->trustpilot_rating, 1),
+                'count' => '(' . (int) ($hubSetting->trustpilot_review_count ?? 0) . ')',
+            ];
+        }
         return [
             'id' => (string) $unit->id, 'name' => $name,
             'truId' => $unit->tru_id ?: 'TRU' . str_pad((string) $unit->id, 6, '0', STR_PAD_LEFT),
@@ -289,7 +305,7 @@ class ProviderDiscoveryController extends Controller
             'canAcceptHubRequests' => in_array((int) $unit->vender_id, $hubVenders, true),
             'serviceType' => $unit->operation_type ?: '', 'distanceOrCoverage' => trim($coverage),
             'isCoverageItalic' => $mobile, 'address' => $address,
-            'ratings' => [], 'services' => implode(' • ', array_slice($services, 0, 2)),
+            'ratings' => $cardRatings, 'services' => implode(' • ', array_slice($services, 0, 2)),
             'additionalServices' => count($services) > 2 ? $services[2] . (count($services) > 3 ? '… and more' : '') : null,
         ];
     }
@@ -365,7 +381,20 @@ class ProviderDiscoveryController extends Controller
             'location' => ['serviceType' => $card['serviceType'], 'distanceDisplay' => '', 'address' => $card['address'] ?? trim("{$unit->city} {$unit->postcode}"),
                 'latitude' => is_numeric($unit->lat ?? $unit->site->lat ?? null) ? (float) ($unit->lat ?? $unit->site->lat) : null,
                 'longitude' => is_numeric($unit->long ?? $unit->site->long ?? null) ? (float) ($unit->long ?? $unit->site->long) : null],
-            'ratings' => [], 'openingHours' => ['isOpenNow' => $open, 'todayHoursDisplay' => $todayHours, 'schedule' => $schedule],
+            'ratings' => [
+                'googleScore' => ($unit->hub_setting && $unit->hub_setting->google_rating !== null)
+                    ? number_format((float) $unit->hub_setting->google_rating, 1)
+                    : null,
+                'googleReviewCount' => ($unit->hub_setting && $unit->hub_setting->google_review_count !== null)
+                    ? (int) $unit->hub_setting->google_review_count
+                    : null,
+                'trustpilotScore' => ($unit->hub_setting && $unit->hub_setting->trustpilot_rating !== null)
+                    ? number_format((float) $unit->hub_setting->trustpilot_rating, 1)
+                    : null,
+                'trustpilotReviewCount' => ($unit->hub_setting && $unit->hub_setting->trustpilot_review_count !== null)
+                    ? (int) $unit->hub_setting->trustpilot_review_count
+                    : null,
+            ], 'openingHours' => ['isOpenNow' => $open, 'todayHoursDisplay' => $todayHours, 'schedule' => $schedule],
             'contact' => ['businessName' => $card['name'], 'phoneNumbers' => array_values(array_filter([$unit->landline, $unit->mobile])),
                 'website' => $unit->website ?: ($unit->hub_setting->website ?? ''), 'email' => $unit->email ?: ''],
             'serviceCategories' => $serviceCategories,

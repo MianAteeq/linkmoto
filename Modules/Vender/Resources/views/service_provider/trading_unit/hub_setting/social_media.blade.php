@@ -359,15 +359,51 @@
                                     </div>
                                 </div>
                                 <div class="form-group row">
-                                    <label class="col-md-4 label-control" for="eventRegInput5">Trust Pilot </label>
+                                    <label class="col-md-4 label-control" for="trust_pilot">Trustpilot Link</label>
                                     <div class="col-md-8 mx-auto">
                                         <input type="text" id="trust_pilot" class="form-control"
-                                            value="{{ $trading_unit['hub_setting']['trust_pilot'] }}"
-                                            onkeyup="lookup(this);" name="trust_pilot" placeholder="Trust Pilot">
-                                        <p class="text-danger trust_pilot"
-                                            style="padding-left: 10px;width:100%;display: none;margin-bottom: -8px;">This
-                                            Field is Required !
-                                        </p>
+                                            value="{{ $trading_unit['hub_setting']['trust_pilot'] ?? '' }}"
+                                            name="trust_pilot" placeholder="Trustpilot URL">
+                                    </div>
+                                </div>
+                                <div class="form-group row">
+                                    <label class="col-md-4 label-control" for="trustpilot_rating">Trustpilot Rating</label>
+                                    <div class="col-md-8 mx-auto">
+                                        <input type="number" step="0.1" min="0" max="5" id="trustpilot_rating" class="form-control"
+                                            value="{{ $trading_unit['hub_setting']['trustpilot_rating'] ?? '' }}"
+                                            name="trustpilot_rating" placeholder="e.g. 4.5 (0 - 5)">
+                                    </div>
+                                </div>
+                                <div class="form-group row">
+                                    <label class="col-md-4 label-control" for="trustpilot_review_count">Trustpilot Review Count</label>
+                                    <div class="col-md-8 mx-auto">
+                                        <input type="number" min="0" step="1" id="trustpilot_review_count" class="form-control"
+                                            value="{{ $trading_unit['hub_setting']['trustpilot_review_count'] ?? '' }}"
+                                            name="trustpilot_review_count" placeholder="e.g. 85">
+                                    </div>
+                                </div>
+                                <div class="form-group row">
+                                    <label class="col-md-4 label-control" for="google_review_url">Google Review Link</label>
+                                    <div class="col-md-8 mx-auto">
+                                        <input type="text" id="google_review_url" class="form-control"
+                                            value="{{ $trading_unit['hub_setting']['google_review_url'] ?? '' }}"
+                                            name="google_review_url" placeholder="Google Reviews URL">
+                                    </div>
+                                </div>
+                                <div class="form-group row">
+                                    <label class="col-md-4 label-control" for="google_rating">Google Rating</label>
+                                    <div class="col-md-8 mx-auto">
+                                        <input type="number" step="0.1" min="0" max="5" id="google_rating" class="form-control"
+                                            value="{{ $trading_unit['hub_setting']['google_rating'] ?? '' }}"
+                                            name="google_rating" placeholder="e.g. 4.8 (0 - 5)">
+                                    </div>
+                                </div>
+                                <div class="form-group row">
+                                    <label class="col-md-4 label-control" for="google_review_count">Google Review Count</label>
+                                    <div class="col-md-8 mx-auto">
+                                        <input type="number" min="0" step="1" id="google_review_count" class="form-control"
+                                            value="{{ $trading_unit['hub_setting']['google_review_count'] ?? '' }}"
+                                            name="google_review_count" placeholder="e.g. 120">
                                     </div>
                                 </div>
 
@@ -380,7 +416,7 @@
                             </div>
                             <div class="footers">
 
-                                <button type="button" onclick="submitDetailsForm()"
+                                <button type="submit"
                                     class="btn btn-dark round btn-min-width mr-1 mb-1" style="float: right;">Save</button>
                                 <a href="{{ redirect()->back()->getTargetUrl() }}"><button type="button"
                                         class="btn btn-dark round btn-min-width mr-1 mb-1"
