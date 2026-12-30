@@ -325,6 +325,39 @@ class ProviderDiscoveryController extends Controller
             }
         }
         $names = fn ($collection, $relation) => $collection->map(fn ($item) => $item->{$relation}->name ?? null)->filter()->unique()->values()->all();
+        $parentJobTypes = \Modules\Admin\Entities\JobType::where(function ($q) {
+            $q->where('parent_id', 0)->orWhereNull('parent_id');
+        })->get()->keyBy('id');
+        $groupedServiceCategories = [];
+        foreach ($unit->job_types as $item) {
+            $jt = $item->job_type;
+            if (!$jt) {
+                continue;
+            }
+            $parentId = (int) ($jt->parent_id ?? 0);
+            $groupId = $parentId > 0 ? $parentId : (int) $jt->id;
+            $groupTitle = $parentId > 0
+                ? ($parentJobTypes[$parentId]->name ?? $jt->name)
+                : $jt->name;
+
+            if (!isset($groupedServiceCategories[$groupId])) {
+                $groupedServiceCategories[$groupId] = [
+                    'id' => (string) $groupId,
+                    'title' => $groupTitle,
+                    'services' => [],
+                ];
+            }
+            $serviceEntry = ['id' => (string) $jt->id, 'name' => $jt->name];
+            if ($parentId === 0) {
+                array_unshift($groupedServiceCategories[$groupId]['services'], $serviceEntry);
+            } else {
+                $groupedServiceCategories[$groupId]['services'][] = $serviceEntry;
+            }
+        }
+        $serviceCategories = collect(array_values($groupedServiceCategories))->map(function ($group) {
+            $group['services'] = collect($group['services'])->unique('id')->values()->all();
+            return $group;
+        })->values();
         $profile = [
             'id' => $card['id'], 'name' => $card['name'], 'truId' => $card['truId'], 'isFavorite' => false,
             'isLinked' => $card['isLinked'],
@@ -335,11 +368,16 @@ class ProviderDiscoveryController extends Controller
             'ratings' => [], 'openingHours' => ['isOpenNow' => $open, 'todayHoursDisplay' => $todayHours, 'schedule' => $schedule],
             'contact' => ['businessName' => $card['name'], 'phoneNumbers' => array_values(array_filter([$unit->landline, $unit->mobile])),
                 'website' => $unit->website ?: ($unit->hub_setting->website ?? ''), 'email' => $unit->email ?: ''],
-            'serviceCategories' => $unit->job_types->filter(fn ($item) => $item->job_type)->map(fn ($item) => [
-                'id' => (string) $item->job_type_id, 'title' => $item->job_type->name,
-                'services' => [['id' => (string) $item->job_type_id, 'name' => $item->job_type->name]],
-            ])->values(),
-            'products' => $unit->product_offers->map(function ($product) {
+            'serviceCategories' => $serviceCategories,
+            'products' => $unit->product_offers
+                ->filter(function ($product) {
+                    if (!\Illuminate\Support\Facades\Schema::hasColumn('quick_products', 'status')) {
+                        return true;
+                    }
+                    $st = strtoupper(trim((string) ($product->status ?? '')));
+                    return $st === 'ACTIVE' || $st === '1';
+                })
+                ->map(function ($product) {
                 $coverage = $product->job_coverage->name ?? null;
                 if (!$coverage) {
                     $coverage = stripos($product->product_name ?? '', 'mot') !== false ? 'Labour only' : 'Parts & Labour';
