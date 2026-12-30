@@ -386,14 +386,16 @@ class ProviderDiscoveryController extends Controller
                     ? number_format((float) $unit->hub_setting->google_rating, 1)
                     : null,
                 'googleReviewCount' => ($unit->hub_setting && $unit->hub_setting->google_review_count !== null)
-                    ? (int) $unit->hub_setting->google_review_count
+                    ? (string) (int) $unit->hub_setting->google_review_count
                     : null,
+                'googleReviewUrl' => $unit->hub_setting->google_review_url ?? null,
                 'trustpilotScore' => ($unit->hub_setting && $unit->hub_setting->trustpilot_rating !== null)
                     ? number_format((float) $unit->hub_setting->trustpilot_rating, 1)
                     : null,
                 'trustpilotReviewCount' => ($unit->hub_setting && $unit->hub_setting->trustpilot_review_count !== null)
-                    ? (int) $unit->hub_setting->trustpilot_review_count
+                    ? (string) (int) $unit->hub_setting->trustpilot_review_count
                     : null,
+                'trustpilotUrl' => $unit->hub_setting->trust_pilot ?? null,
             ], 'openingHours' => ['isOpenNow' => $open, 'todayHoursDisplay' => $todayHours, 'schedule' => $schedule],
             'contact' => ['businessName' => $card['name'], 'phoneNumbers' => array_values(array_filter([$unit->landline, $unit->mobile])),
                 'website' => $unit->website ?: ($unit->hub_setting->website ?? ''), 'email' => $unit->email ?: ''],

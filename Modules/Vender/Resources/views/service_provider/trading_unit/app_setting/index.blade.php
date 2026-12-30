@@ -1043,7 +1043,52 @@
                                         <h6 class="mb-0" style="font-weight: 600;">Trust Pilot</h6>
                                     </div>
                                     <div class="col-sm-7 text-secondary">
-                                        {{ $trading_unit['hub_setting']['trust_pilot'] }}
+                                        {{ $trading_unit['hub_setting']['trust_pilot'] ?? '' }}
+                                    </div>
+                                </div>
+                                <hr>
+                                <div class="row">
+                                    <div class="col-sm-5">
+                                        <h6 class="mb-0" style="font-weight: 600;">Trustpilot Rating</h6>
+                                    </div>
+                                    <div class="col-sm-7 text-secondary">
+                                        {{ $trading_unit['hub_setting']['trustpilot_rating'] ?? '' }}
+                                    </div>
+                                </div>
+                                <hr>
+                                <div class="row">
+                                    <div class="col-sm-5">
+                                        <h6 class="mb-0" style="font-weight: 600;">Trustpilot Review Count</h6>
+                                    </div>
+                                    <div class="col-sm-7 text-secondary">
+                                        {{ $trading_unit['hub_setting']['trustpilot_review_count'] ?? '' }}
+                                    </div>
+                                </div>
+                                <hr>
+                                <div class="row">
+                                    <div class="col-sm-5">
+                                        <h6 class="mb-0" style="font-weight: 600;">Google Review Link</h6>
+                                    </div>
+                                    <div class="col-sm-7 text-secondary">
+                                        {{ $trading_unit['hub_setting']['google_review_url'] ?? '' }}
+                                    </div>
+                                </div>
+                                <hr>
+                                <div class="row">
+                                    <div class="col-sm-5">
+                                        <h6 class="mb-0" style="font-weight: 600;">Google Rating</h6>
+                                    </div>
+                                    <div class="col-sm-7 text-secondary">
+                                        {{ $trading_unit['hub_setting']['google_rating'] ?? '' }}
+                                    </div>
+                                </div>
+                                <hr>
+                                <div class="row">
+                                    <div class="col-sm-5">
+                                        <h6 class="mb-0" style="font-weight: 600;">Google Review Count</h6>
+                                    </div>
+                                    <div class="col-sm-7 text-secondary">
+                                        {{ $trading_unit['hub_setting']['google_review_count'] ?? '' }}
                                     </div>
                                 </div>
                             </div>
