@@ -994,7 +994,7 @@ class InvoiceController extends Controller
                     'date_time_display' => $savedTx->created_at
                         ? \Carbon\Carbon::parse($savedTx->created_at)->format('j M Y, H:i:s')
                         : '',
-                    'payment_type' => $savedTx->payment_type,
+                    'payment_type' => $savedTx->payment_type === 'Invoice Received' ? 'Invoice' : $savedTx->payment_type,
                     'payment_method' => $savedTx->payment_method ?: 'Manual',
                     'amount' => abs((float) $amount),
                     'raw_amount' => (float) $amount,
@@ -1897,7 +1897,7 @@ class InvoiceController extends Controller
                     'quote' => $quoteObj,
                     'payment_date' => $tx->payment_date,
                     'date_time_display' => $timestamp,
-                    'payment_type' => $tx->payment_type,
+                    'payment_type' => $tx->payment_type === 'Invoice Received' ? 'Invoice' : $tx->payment_type,
                     'payment_method' => $method ?: 'Manual',
                     'amount' => abs($amount),
                     'raw_amount' => $amount,
@@ -1915,7 +1915,7 @@ class InvoiceController extends Controller
                     'vehicle_model' => $meta['vehicle_model'] ?? null,
                     'reason' => !empty($meta['reason'])
                         ? $meta['reason']
-                        : ($category === 'Express' ? 'Express Payment' : ($tx->payment_type ?: $category)),
+                        : ($category === 'Express' ? 'Express Payment' : ($tx->payment_type === 'Invoice Received' ? 'Invoice' : ($tx->payment_type ?: $category))),
                 ];
             };
 
@@ -2247,7 +2247,7 @@ class InvoiceController extends Controller
                     'date_time_display' => $original->created_at
                         ? \Carbon\Carbon::parse($original->created_at)->format('j M Y, H:i:s')
                         : '',
-                    'payment_type' => $original->payment_type,
+                    'payment_type' => $original->payment_type === 'Invoice Received' ? 'Invoice' : $original->payment_type,
                     'payment_method' => $original->payment_method ?: 'Manual',
                     'amount' => abs((float) $original->amount),
                     'raw_amount' => (float) $original->amount,
@@ -2265,7 +2265,7 @@ class InvoiceController extends Controller
                     'vehicle_model' => $origMeta['vehicle_model'] ?? null,
                     'reason' => !empty($origMeta['reason'])
                         ? $origMeta['reason']
-                        : ($origCategory === 'Express' ? 'Express Payment' : ($original->payment_type ?: $origCategory)),
+                        : ($origCategory === 'Express' ? 'Express Payment' : ($original->payment_type === 'Invoice Received' ? 'Invoice' : ($original->payment_type ?: $origCategory))),
                     'refunds' => $allOriginalRefunds,
                 ],
             ]),
