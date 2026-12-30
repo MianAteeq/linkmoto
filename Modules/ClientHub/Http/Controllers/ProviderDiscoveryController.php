@@ -297,7 +297,7 @@ class ProviderDiscoveryController extends Controller
     public function show(Request $request, int $id)
     {
         $unit = $this->approved()->with(['hub_setting', 'product_offers.job_type', 'product_offers.job_coverage', 'payment_methods.payment_method',
-            'warranty_jobs.warranty_job', 'vehicle_specialists.vehicle_specialist', 'accreditations.accreditation'])->findOrFail($id);
+            'warranty_jobs.warranty_job', 'vehicle_specialists.vehicle_specialist', 'vehicle_specialists.car_maker', 'accreditations.accreditation'])->findOrFail($id);
         $client = $request->user('sanctum');
         $linked = $client instanceof Client ? LinkVender::where('hub_id', $client->id)->pluck('vender_id')->all() : [];
         $card = $this->card($unit, $linked);
@@ -357,8 +357,22 @@ class ProviderDiscoveryController extends Controller
                     'priceDisplay' => $priceDisplay,
                 ];
             })->values(),
-            'warranty' => ['warrantyWork' => [], 'selectedWarrantyProviders' => $names($unit->warranty_jobs, 'warranty_job')],
-            'vehicleSpecialist' => ['manufacturerSpecialists' => $names($unit->vehicle_specialists, 'vehicle_specialist'), 'otherSpecialisms' => []],
+            'warranty' => [
+                'warrantyWork' => $unit->warranty_jobs
+                    ->filter(fn ($row) => strcasecmp(trim((string) ($row->warranty_job->heading ?? '')), 'Warranty Work') === 0)
+                    ->map(fn ($row) => $row->warranty_job->name ?? null)
+                    ->filter()
+                    ->values(),
+                'selectedWarrantyProviders' => $unit->warranty_jobs
+                    ->filter(fn ($row) => strcasecmp(trim((string) ($row->warranty_job->heading ?? '')), 'Warranty Work') !== 0)
+                    ->map(fn ($row) => $row->warranty_job->name ?? null)
+                    ->filter()
+                    ->values(),
+            ],
+            'vehicleSpecialist' => [
+                'manufacturerSpecialists' => $names($unit->vehicle_specialists, 'car_maker'),
+                'otherSpecialisms' => $names($unit->vehicle_specialists, 'vehicle_specialist'),
+            ],
             'accreditations' => ['accreditations' => $names($unit->accreditations, 'accreditation')],
             'paymentMethods' => ['methods' => $names($unit->payment_methods, 'payment_method')],
         ];

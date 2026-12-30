@@ -206,8 +206,8 @@
                                         <td>{{ $loop->iteration }}</td>
                                         <td>{{ $contact->pay_no }}</td>
                                         <td>{{ $contact['payment_date'] }}</td>
-                                        <td>{{ $contact['payment_type'] }}</td>
-                                        <td>{{ $contact['payment_method'] }}</td>
+                                        <td>{{ ($contact['payment_type'] ?? '') === 'Invoice Received' ? 'Invoice' : ($contact['payment_type'] ?? '') }}</td>
+                                        <td>{{ str_replace('Tap To Pay', 'Tap to Pay', ucwords(strtolower(str_replace(['_', '-'], ' ', (string) ($contact['payment_method'] ?? ''))))) }}</td>
                                         <td>{{ number_format($contact['amount'], 2) }}</td>
                                         <td><a href=""><i class="ft-eye"></i></a></td>
                                     </tr>

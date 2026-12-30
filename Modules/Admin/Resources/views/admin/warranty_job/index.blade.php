@@ -157,6 +157,7 @@ table.dataTable tfoot th, table.dataTable tfoot td {
                          <thead>
                             <tr>
                                 <th>Id</th>
+                                <th>Heading</th>
                                 <th>Name</th>
                                 <th>Action</th>
                             </tr>
@@ -170,6 +171,7 @@ table.dataTable tfoot th, table.dataTable tfoot td {
                              @foreach ($warranty_jobs as $warranty_job)
                              <tr>
                                  <td>{{ $loop->iteration }}</td>
+                                 <td>{{ $warranty_job['heading'] ?? '-' }}</td>
                                  <td>{{ Str::ucfirst($warranty_job['name']) }}</td>
                                  <td>
                                      <a href="{{route('admin.warranty.job.edit',$warranty_job['id'])}}" class="primary edit mr-1"><i class="la la-pencil"></i></a>
@@ -185,6 +187,7 @@ table.dataTable tfoot th, table.dataTable tfoot td {
                          <tfoot>
                             <tr>
                                 <th>Id</th>
+                                <th>Heading</th>
                                 <th>Name</th>
                                 <th>Action</th>
                             </tr>
@@ -235,7 +238,7 @@ table.dataTable tfoot th, table.dataTable tfoot td {
 });
 </script>
 <script>
-    function delete_this(id) {
+    function delete_this(id, url) {
         swal({
                 title: "Are you sure?",
                 text: "But you will still be able to retrieve this file.",
@@ -249,7 +252,7 @@ table.dataTable tfoot th, table.dataTable tfoot td {
             },
             function(isConfirm) {
                 if (isConfirm) {
-                    window.location.href = "{{ url('admin/warranty/job/destroy/')}}/" + id;
+                    window.location.href = url || ("{{ url('admin/reference/data/warranty/job/destroy') }}/" + id);
                 } else {
                     swal("Cancelled", "Your imaginary file is safe :)", "error");
                 }

@@ -445,7 +445,31 @@
                                         ->map(fn ($v) => (int) $v)
                                         ->flip()
                                         ->all();
-                                    $parentsById = collect($job_types[0] ?? [])->keyBy('id');
+                                    $mainCategories = collect($job_types[0] ?? []);
+                                    $parentsById = $mainCategories->keyBy('id');
+                                    $mergedGroups = [];
+                                    $handledParentIds = [];
+
+                                    foreach ($mainCategories as $parent) {
+                                        $pid = (int) $parent['id'];
+                                        $handledParentIds[$pid] = true;
+                                        $children = collect($job_types[$pid] ?? []);
+                                        $mergedGroups[] = [
+                                            'title' => $parent['name'],
+                                            'items' => collect([$parent])->merge($children)->values(),
+                                        ];
+                                    }
+
+                                    foreach ($job_types as $parentId => $groupItems) {
+                                        $pid = (int) $parentId;
+                                        if ($pid === 0 || isset($handledParentIds[$pid])) {
+                                            continue;
+                                        }
+                                        $mergedGroups[] = [
+                                            'title' => $parentsById[$pid]['name'] ?? ('Category #' . $pid),
+                                            'items' => collect($groupItems)->values(),
+                                        ];
+                                    }
                                 @endphp
 
                                 <div class="jt-toolbar">
@@ -456,11 +480,10 @@
                                 </div>
 
                                 <div id="jtGroups">
-                                    @foreach ($job_types as $parentId => $groupItems)
+                                    @foreach ($mergedGroups as $group)
                                         @php
-                                            $groupTitle = (int) $parentId === 0
-                                                ? 'Main Categories'
-                                                : ($parentsById[$parentId]['name'] ?? ('Category #' . $parentId));
+                                            $groupTitle = $group['title'];
+                                            $groupItems = $group['items'];
                                         @endphp
                                         <div class="jt-group" data-jt-group>
                                             <div class="jt-group-head" data-jt-toggle-collapse>

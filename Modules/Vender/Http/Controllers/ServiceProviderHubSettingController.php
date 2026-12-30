@@ -6,6 +6,7 @@ use Carbon\Carbon;
 use Carbon\CarbonPeriod;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Modules\Admin\Entities\CarMaker;
 use Modules\Admin\Entities\JobType;
 use Modules\Admin\Entities\PriceType;
 use Modules\Admin\Entities\WarrantyJob;
@@ -54,7 +55,7 @@ class ServiceProviderHubSettingController extends Controller
         }
 
 
-        $trading_unit = TradingUnit::find($id);
+        $trading_unit = TradingUnit::with('warranty_jobs')->find($id);
 
 
 
@@ -67,7 +68,7 @@ class ServiceProviderHubSettingController extends Controller
         $user = auth()->user();
 
 
-        $trading_unit = TradingUnit::find($id);
+        $trading_unit = TradingUnit::with('warranty_jobs')->find($id);
 
         $job_types = JobType::all()->groupBy('parent_id');
 
@@ -82,7 +83,7 @@ class ServiceProviderHubSettingController extends Controller
         $user = auth()->user();
 
 
-        $trading_unit = TradingUnit::find($id);
+        $trading_unit = TradingUnit::with('warranty_jobs')->find($id);
 
         $job_types = WarrantyJob::all();
 
@@ -99,7 +100,7 @@ class ServiceProviderHubSettingController extends Controller
 
 
         TradingUnitWarrentyJob::where('trading_id', $request['id'])->delete();
-        foreach ($request['warrenty_id'] as $key => $warranty_id) {
+        foreach ($request->input('warrenty_id', []) as $warranty_id) {
             TradingUnitWarrentyJob::create([
                 'trading_id' => $request['id'],
                 'warranty_id' => $warranty_id
@@ -110,66 +111,55 @@ class ServiceProviderHubSettingController extends Controller
     }
     public function vehicleSpecialist($id)
     {
-
-
         $user = auth()->user();
 
+        $trading_unit = TradingUnit::with('vehicle_specialists')->find($id);
 
-        $trading_unit = TradingUnit::find($id);
-
+        $car_makers = CarMaker::orderBy('name')->get();
         $job_types = VehicleSpecialist::all();
-
-
 
         return view('vender::service_provider.trading_unit.hub_setting.vehicle_specalist', get_defined_vars());
     }
 
     public function vehicleSpecialistSubmit(Request $request)
     {
-
-
-        // return $request;
-
-
         TradingUnitVehicleSpecialist::where('trading_id', $request['id'])->delete();
-        foreach ($request['warrenty_id'] as $key => $warranty_id) {
+
+        foreach ($request->input('car_maker_id', []) as $carMakerId) {
             TradingUnitVehicleSpecialist::create([
                 'trading_id' => $request['id'],
-                'vehicle_specialist_id' => $warranty_id
+                'car_maker_id' => $carMakerId,
             ]);
         }
 
-        return  redirect()->route('vender.service.provider.trading.unit.app.setting', $request['id']);
+        foreach ($request->input('vehicle_specialist_id', []) as $specialistId) {
+            TradingUnitVehicleSpecialist::create([
+                'trading_id' => $request['id'],
+                'vehicle_specialist_id' => $specialistId,
+            ]);
+        }
+
+        return redirect()->route('vender.service.provider.trading.unit.app.setting', $request['id']);
     }
     public function accreditationSubmit(Request $request)
     {
-
-
-        // return $request;
-
-
         TradingUnitAccreditationScheme::where('trading_id', $request['id'])->delete();
-        foreach ($request['warrenty_id'] as $key => $warranty_id) {
+        foreach ($request->input('warrenty_id', []) as $warranty_id) {
             TradingUnitAccreditationScheme::create([
                 'trading_id' => $request['id'],
                 'accreditation_scheme_id' => $warranty_id
             ]);
         }
 
-        return  redirect()->route('vender.service.provider.trading.unit.app.setting', $request['id']);
+        return redirect()->route('vender.service.provider.trading.unit.app.setting', $request['id']);
     }
     public function accreditation($id)
     {
-
-
         $user = auth()->user();
 
-
-        $trading_unit = TradingUnit::find($id);
+        $trading_unit = TradingUnit::with('accreditations')->find($id);
 
         $job_types = AccreditationScheme::all();
-
-
 
         return view('vender::service_provider.trading_unit.hub_setting.accreditation', get_defined_vars());
     }
@@ -180,7 +170,7 @@ class ServiceProviderHubSettingController extends Controller
         $user = auth()->user();
 
 
-        $trading_unit = TradingUnit::find($id);
+        $trading_unit = TradingUnit::with('warranty_jobs')->find($id);
 
         $job_types = PaymentMethod::all();
 
@@ -293,36 +283,26 @@ class ServiceProviderHubSettingController extends Controller
     }
     public function paymentMethod($id)
     {
-
-
         $user = auth()->user();
 
-
-        $trading_unit = TradingUnit::find($id);
+        $trading_unit = TradingUnit::with('payment_methods')->find($id);
 
         $job_types = PaymentMethod::all();
-
-
 
         return view('vender::service_provider.trading_unit.hub_setting.payment_methhod', get_defined_vars());
     }
 
     public function paymentMethodSubmit(Request $request)
     {
-
-
-        // return $request;
-
-
         TradingUnitPaymentMethod::where('trading_id', $request['id'])->delete();
-        foreach ($request['warrenty_id'] as $key => $warranty_id) {
+        foreach ($request->input('warrenty_id', []) as $warranty_id) {
             TradingUnitPaymentMethod::create([
                 'trading_id' => $request['id'],
                 'payment_method_id' => $warranty_id
             ]);
         }
 
-        return  redirect()->route('vender.service.provider.trading.unit.app.setting', $request['id']);
+        return redirect()->route('vender.service.provider.trading.unit.app.setting', $request['id']);
     }
     public function addProductOffer(Request $request)
     {
@@ -488,7 +468,7 @@ class ServiceProviderHubSettingController extends Controller
         $user = auth()->user();
 
 
-        $trading_unit = TradingUnit::find($id);
+        $trading_unit = TradingUnit::with('warranty_jobs')->find($id);
 
         $hub_setting = TradingUnitHubProfile::where('trading_id', $id)->first();
 
@@ -510,7 +490,7 @@ class ServiceProviderHubSettingController extends Controller
         $user = auth()->user();
 
 
-        $trading_unit = TradingUnit::find($id);
+        $trading_unit = TradingUnit::with('warranty_jobs')->find($id);
         $startPeriod = Carbon::parse('9:00');
         $endPeriod = Carbon::parse('18:00');
         $period = CarbonPeriod::create($startPeriod, '15 minutes', $endPeriod);

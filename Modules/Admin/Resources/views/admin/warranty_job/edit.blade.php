@@ -201,6 +201,16 @@ input:required:valid { border: 2px solid black; }
                 <input type="hidden" name="id" value="{{$warranty_job['id']}}">
 
                 <div class="form-group row">
+                    <label class="col-md-4 label-control" for="heading">Heading</label>
+                    <div class="col-md-8 mx-auto">
+                        <input type="text" id="heading" class="form-control" value="{{ $warranty_job['heading'] ?? '' }}" name="heading" list="warrantyHeadings" placeholder="e.g. Warranty Work or Selected warranty providers">
+                        <datalist id="warrantyHeadings">
+                            <option value="Warranty Work">
+                            <option value="Selected warranty providers">
+                        </datalist>
+                    </div>
+                </div>
+                <div class="form-group row">
                     <label class="col-md-4 label-control" for="eventRegInput5">Name *</label>
                     <div class="col-md-8 mx-auto">
                         <input type="text" id="name" class="form-control" value="{{$warranty_job['name']}}" onkeyup="lookup(this);" name="name" placeholder="Name">

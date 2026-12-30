@@ -268,7 +268,11 @@
                     style="border-left:1px solid black !important;border-right: 1px solid black !important;">
                     <td style="color: black;border: none!important;padding:10px;">{{ ($invoice['payment_type'] ?? '') === 'Invoice Received' ? 'Invoice' : (($invoice['payment_type'] ?? '') === 'Express Payment' ? 'Express' : ($invoice['payment_type'] ?? '')) }}</td>
                     <td style="border: none!important;padding:10px;">
-                        {{ $invoice['payment_method'] == 'DEPOSIT' ? 'Deposit' : $invoice['payment_method'] }}</td>
+                        @php
+                            $pmFormatted = ucwords(strtolower(str_replace(['_', '-'], ' ', (string) ($invoice['payment_method'] ?? ''))));
+                            if ($pmFormatted === 'Tap To Pay') { $pmFormatted = 'Tap to Pay'; }
+                        @endphp
+                        {{ $pmFormatted }}</td>
                     <td style="border: none!important;padding:10px;">
                         {{ \Carbon\Carbon::parse($invoice['payment_date'])->format('d/m/Y') }}
                         {{ \Carbon\Carbon::parse($invoice['created_at'])->format('H:i:s') }}</td>

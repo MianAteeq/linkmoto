@@ -224,6 +224,16 @@ table.dataTable tfoot th, table.dataTable tfoot td {
 
                     </div>
                 </a>
+                <a id="headingCollapse1" href="{{route('admin.vehicle.specialist')}}" class="card-header info mt-2" style="border: 2px solid black;border-radius: 7px !important;padding: 1.2rem 1rem;color: black !important;"   >
+                    <div class="card-title lead collapsed">Vehicle Specialists
+
+                    </div>
+                </a>
+                <a id="headingCollapse1" href="{{route('admin.accreditation')}}" class="card-header info mt-2" style="border: 2px solid black;border-radius: 7px !important;padding: 1.2rem 1rem;color: black !important;"   >
+                    <div class="card-title lead collapsed">Accreditations & Memberships
+
+                    </div>
+                </a>
 
 
 

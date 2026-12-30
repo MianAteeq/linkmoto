@@ -304,7 +304,7 @@ table.dataTable tfoot th, table.dataTable tfoot td {
                                                                 <h6 class="mb-0">Payment Type</h6>
                                                             </div>
                                                             <div class="col-sm-7 text-secondary">
-                                                              {{$contact['payment_type']??'N/A'}}
+                                                              {{ ($contact['payment_type'] ?? '') === 'Invoice Received' ? 'Invoice' : ($contact['payment_type'] ?? 'N/A') }}
                                                             </div>
                                                             </div>
 
@@ -315,7 +315,7 @@ table.dataTable tfoot th, table.dataTable tfoot td {
                                                                 <h6 class="mb-0">Payment Method</h6>
                                                             </div>
                                                             <div class="col-sm-7 text-secondary">
-                                                              {{$contact['payment_method']??'N/A'}}
+                                                              {{ !empty($contact['payment_method']) ? str_replace('Tap To Pay', 'Tap to Pay', ucwords(strtolower(str_replace(['_', '-'], ' ', (string) $contact['payment_method'])))) : 'N/A' }}
                                                             </div>
                                                             </div>
                                                             <hr>

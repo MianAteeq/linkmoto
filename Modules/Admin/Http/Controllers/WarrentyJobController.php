@@ -30,7 +30,7 @@ class WarrentyJobController extends Controller
     {
         $request->validate([
             'name' => ['required', 'unique:warranty_jobs', 'max:255'],
-
+            'heading' => ['nullable', 'string', 'max:255'],
         ]);
 
 
@@ -60,6 +60,7 @@ class WarrentyJobController extends Controller
 
         $data = [
             'name' => $request->name,
+            'heading' => $request->heading,
             'image' => $image,
         ];
         $response = WarrantyJob::create($data);
@@ -83,8 +84,8 @@ class WarrentyJobController extends Controller
     {
         $request->validate([
             // 'name' => 'required|unique:job_types|max:255' . $request['id'],
-            'name' => 'required|unique:warranty_jobs,name,' . $request->id
-
+            'name' => 'required|unique:warranty_jobs,name,' . $request->id,
+            'heading' => ['nullable', 'string', 'max:255'],
         ]);
 
         // Upload Image
@@ -111,6 +112,7 @@ class WarrentyJobController extends Controller
 
         $data = [
             'name' => $request->name,
+            'heading' => $request->heading,
             'image' => $image,
         ];
         $response = WarrantyJob::find($request['id'])->update($data);

@@ -179,6 +179,136 @@
                 max-width: 25%;
             }
         }
+
+        .jt-toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 14px;
+        }
+        .jt-search {
+            flex: 1 1 220px;
+            border: 1.5px solid #d1d5db;
+            border-radius: 6px;
+            padding: 7px 12px;
+            font-size: 13.5px;
+            color: #111;
+            background: #fff;
+        }
+        .jt-search:focus {
+            outline: none;
+            border-color: #111;
+        }
+        .jt-count-badge {
+            font-size: 12px;
+            font-weight: 700;
+            padding: 5px 10px;
+            border-radius: 999px;
+            background: #111;
+            color: #fff;
+            white-space: nowrap;
+        }
+        .jt-btn {
+            border: 1px solid #d1d5db;
+            background: #fff;
+            color: #111;
+            border-radius: 6px;
+            padding: 6px 11px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .jt-btn:hover {
+            background: #f3f4f6;
+            border-color: #9ca3af;
+        }
+        .jt-group {
+            border: 1px solid #e5e7eb;
+            border-radius: 8px;
+            margin-bottom: 12px;
+            background: #fff;
+            overflow: hidden;
+        }
+        .jt-group-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px;
+            padding: 10px 14px;
+            background: #fafafa;
+            border-bottom: 1px solid #e5e7eb;
+            cursor: pointer;
+        }
+        .jt-group-title {
+            font-size: 14px;
+            font-weight: 700;
+            color: #111;
+            margin: 0;
+        }
+        .jt-group-meta {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .jt-group-count {
+            font-size: 11.5px;
+            font-weight: 600;
+            color: #6b7280;
+        }
+        .jt-group-body {
+            padding: 12px 14px;
+        }
+        .jt-group.is-collapsed .jt-group-body {
+            display: none;
+        }
+        .jt-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+            gap: 8px;
+        }
+        .jt-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 10px;
+            border: 1px solid #e5e7eb;
+            border-radius: 6px;
+            background: #fff;
+            cursor: pointer;
+            margin: 0;
+            font-size: 13px;
+            font-weight: 500;
+            color: #1f2937;
+            transition: border-color .12s ease, background-color .12s ease;
+        }
+        .jt-item:hover {
+            border-color: #9ca3af;
+            background: #f9fafb;
+        }
+        .jt-item.is-checked {
+            border-color: #111;
+            background: #f3f4f6;
+            color: #111;
+            font-weight: 600;
+        }
+        .jt-item input[type="checkbox"] {
+            accent-color: #111;
+            width: 15px;
+            height: 15px;
+            margin: 0;
+            flex: none;
+            cursor: pointer;
+        }
+        .jt-empty {
+            display: none;
+            text-align: center;
+            padding: 24px;
+            color: #6b7280;
+            font-size: 13.5px;
+        }
     </style>
 @endsection
 
@@ -339,22 +469,45 @@
                         @csrf
                         <input type="hidden" name="id" value="{{ $trading_unit['id'] }}">
 
-                        <div style="padding: 20px;">
-                            <div class="row">
-                                @foreach ($job_types as $job_type)
-                                    <div class="col-12 col-md-4 col-lg-3" style="margin-bottom: 15px;">
-                                        <fieldset>
-                                            <label
-                                                style="display: flex; align-items: center; gap: 8px; cursor: pointer; margin: 0;">
-                                                <input type="checkbox" name="warrenty_id[]"
-                                                    value="{{ $job_type['id'] }}"
-                                                    style="width: 16px; height: 16px; cursor: pointer;">
-                                                <span style="font-size: 14px;">{{ $job_type['name'] }}</span>
-                                            </label>
-                                        </fieldset>
-                                    </div>
-                                @endforeach
+                        <div style="padding: 16px 20px;">
+                            @php
+                                $selectedIds = collect($trading_unit['accreditations'] ?? [])
+                                    ->pluck('accreditation_scheme_id')
+                                    ->map(fn ($v) => (int) $v)
+                                    ->flip()
+                                    ->all();
+                            @endphp
+
+                            <div class="jt-toolbar">
+                                <input type="search" id="jtSearch" class="jt-search" placeholder="Search accreditations & memberships (e.g. Bosch, AA, RAC)...">
+                                <span class="jt-count-badge" id="jtTotalCount">0 selected</span>
+                                <button type="button" class="jt-btn" id="jtSelectVisible">Select visible</button>
+                                <button type="button" class="jt-btn" id="jtClearAll">Clear all</button>
                             </div>
+
+                            <div id="jtGroups">
+                                <div class="jt-group" data-jt-group>
+                                    <div class="jt-group-head" data-jt-toggle-collapse>
+                                        <h5 class="jt-group-title">Accreditations & Memberships</h5>
+                                        <div class="jt-group-meta">
+                                            <span class="jt-group-count" data-jt-group-count>0 / {{ count($job_types ?? []) }}</span>
+                                            <button type="button" class="jt-btn" data-jt-group-select>Select all</button>
+                                        </div>
+                                    </div>
+                                    <div class="jt-group-body">
+                                        <div class="jt-grid">
+                                            @foreach ($job_types ?? [] as $job_type)
+                                                @php $checked = isset($selectedIds[(int) $job_type['id']]); @endphp
+                                                <label class="jt-item {{ $checked ? 'is-checked' : '' }}" data-jt-item data-name="{{ strtolower($job_type['name']) }}">
+                                                    <input type="checkbox" name="warrenty_id[]" value="{{ $job_type['id'] }}" @checked($checked)>
+                                                    <span>{{ $job_type['name'] }}</span>
+                                                </label>
+                                            @endforeach
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="jt-empty" id="jtEmpty">No accreditations match your search.</div>
                         </div>
 
                         <div
@@ -363,7 +516,7 @@
                                 <button type="button" class="btn btn-dark"
                                     style="border-radius: 5px; padding: 8px 20px; background: black; color: white; border: none; font-weight: 500;">Cancel</button>
                             </a>
-                            <button type="button" onclick="submitDetailsForm()" class="btn btn-dark"
+                            <button type="submit" class="btn btn-dark"
                                 style="border-radius: 5px; padding: 8px 20px; background: black; color: white; border: none; font-weight: 500;">Save</button>
                         </div>
 
@@ -372,4 +525,114 @@
             </div>
         </div>
     </div>
+@endsection
+
+@section('script')
+    <script>
+        (function () {
+            var totalBadge = document.getElementById('jtTotalCount');
+            var searchInput = document.getElementById('jtSearch');
+            var emptyNotice = document.getElementById('jtEmpty');
+
+            function updateCounts() {
+                var totalChecked = document.querySelectorAll('[data-jt-item] input[type="checkbox"]:checked').length;
+                if (totalBadge) {
+                    totalBadge.textContent = totalChecked + ' selected';
+                }
+                document.querySelectorAll('[data-jt-group]').forEach(function (group) {
+                    var checkboxes = group.querySelectorAll('[data-jt-item] input[type="checkbox"]');
+                    var checked = group.querySelectorAll('[data-jt-item] input[type="checkbox"]:checked').length;
+                    var countEl = group.querySelector('[data-jt-group-count]');
+                    var toggleBtn = group.querySelector('[data-jt-group-select]');
+                    if (countEl) {
+                        countEl.textContent = checked + ' / ' + checkboxes.length;
+                    }
+                    if (toggleBtn) {
+                        toggleBtn.textContent = (checked === checkboxes.length && checkboxes.length > 0)
+                            ? 'Deselect all'
+                            : 'Select all';
+                    }
+                });
+            }
+
+            document.querySelectorAll('[data-jt-item] input[type="checkbox"]').forEach(function (cb) {
+                cb.addEventListener('change', function () {
+                    cb.closest('[data-jt-item]').classList.toggle('is-checked', cb.checked);
+                    updateCounts();
+                });
+            });
+
+            document.querySelectorAll('[data-jt-group-select]').forEach(function (btn) {
+                btn.addEventListener('click', function (e) {
+                    e.stopPropagation();
+                    var group = btn.closest('[data-jt-group]');
+                    var checkboxes = Array.prototype.slice.call(group.querySelectorAll('[data-jt-item] input[type="checkbox"]'));
+                    var allChecked = checkboxes.length > 0 && checkboxes.every(function (cb) { return cb.checked; });
+                    checkboxes.forEach(function (cb) {
+                        cb.checked = !allChecked;
+                        cb.closest('[data-jt-item]').classList.toggle('is-checked', cb.checked);
+                    });
+                    updateCounts();
+                });
+            });
+
+            document.querySelectorAll('[data-jt-toggle-collapse]').forEach(function (head) {
+                head.addEventListener('click', function (e) {
+                    if (e.target.closest('button')) return;
+                    head.closest('[data-jt-group]').classList.toggle('is-collapsed');
+                });
+            });
+
+            var selectVisibleBtn = document.getElementById('jtSelectVisible');
+            if (selectVisibleBtn) {
+                selectVisibleBtn.addEventListener('click', function () {
+                    document.querySelectorAll('[data-jt-item]').forEach(function (item) {
+                        if (item.style.display === 'none') return;
+                        var group = item.closest('[data-jt-group]');
+                        if (group && group.style.display === 'none') return;
+                        var cb = item.querySelector('input[type="checkbox"]');
+                        cb.checked = true;
+                        item.classList.add('is-checked');
+                    });
+                    updateCounts();
+                });
+            }
+
+            var clearAllBtn = document.getElementById('jtClearAll');
+            if (clearAllBtn) {
+                clearAllBtn.addEventListener('click', function () {
+                    document.querySelectorAll('[data-jt-item] input[type="checkbox"]').forEach(function (cb) {
+                        cb.checked = false;
+                        cb.closest('[data-jt-item]').classList.remove('is-checked');
+                    });
+                    updateCounts();
+                });
+            }
+
+            if (searchInput) {
+                searchInput.addEventListener('input', function () {
+                    var term = searchInput.value.trim().toLowerCase();
+                    var visibleGroups = 0;
+                    document.querySelectorAll('[data-jt-group]').forEach(function (group) {
+                        var visibleInGroup = 0;
+                        group.querySelectorAll('[data-jt-item]').forEach(function (item) {
+                            var match = term === '' || (item.getAttribute('data-name') || '').indexOf(term) !== -1;
+                            item.style.display = match ? '' : 'none';
+                            if (match) visibleInGroup++;
+                        });
+                        group.style.display = visibleInGroup > 0 ? '' : 'none';
+                        if (term !== '' && visibleInGroup > 0) {
+                            group.classList.remove('is-collapsed');
+                        }
+                        if (visibleInGroup > 0) visibleGroups++;
+                    });
+                    if (emptyNotice) {
+                        emptyNotice.style.display = visibleGroups === 0 ? 'block' : 'none';
+                    }
+                });
+            }
+
+            updateCounts();
+        })();
+    </script>
 @endsection

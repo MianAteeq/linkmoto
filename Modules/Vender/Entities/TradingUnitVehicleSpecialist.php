@@ -3,6 +3,7 @@
 namespace Modules\Vender\Entities;
 
 use Illuminate\Database\Eloquent\Model;
+use Modules\Admin\Entities\CarMaker;
 use Modules\Admin\Entities\VehicleSpecialist;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -22,5 +23,10 @@ class TradingUnitVehicleSpecialist extends Model
     public function vehicle_specialist(): BelongsTo
     {
         return $this->belongsTo(VehicleSpecialist::class, 'vehicle_specialist_id', 'id');
+    }
+
+    public function car_maker(): BelongsTo
+    {
+        return $this->belongsTo(CarMaker::class, 'car_maker_id', 'id');
     }
 }

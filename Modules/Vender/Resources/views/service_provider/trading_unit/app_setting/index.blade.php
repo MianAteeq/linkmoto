@@ -1293,7 +1293,7 @@
                                         @foreach ($trading_unit['vehicle_specialists'] as $job_type)
                                             <div class="col-md-3 mt-1">
                                                 <span
-                                                    class="badge badge-success">{{ $job_type['vehicle_specialist']['name'] }}</span>
+                                                    class="badge badge-success">{{ $job_type['car_maker']['name'] ?? $job_type['vehicle_specialist']['name'] ?? '' }}</span>
                                             </div>
                                         @endforeach
 
