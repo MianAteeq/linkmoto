@@ -11,6 +11,7 @@ use Illuminate\Contracts\Support\Renderable;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schema;
 use Kutia\Larafirebase\Facades\Larafirebase;
 use Mockery\Undefined;
 use Modules\ClientHub\Entities\Client;
@@ -32,6 +33,54 @@ class BookingController extends Controller
 {
 
 
+
+    /**
+     * Copy any deposits recorded against a quotation onto the newly created booking.
+     */
+    private function copyQuotationDepositsToBooking(Quotation $quotation, Booking $booking): void
+    {
+        $hasDepositType = Schema::hasColumn('deposits', 'deposit_type');
+        $hasStatus = Schema::hasColumn('deposits', 'status');
+        $hasPaymentLinkUrl = Schema::hasColumn('deposits', 'payment_link_url');
+        $hasStripeSessionId = Schema::hasColumn('deposits', 'stripe_session_id');
+        $hasPaymentLinkStatus = Schema::hasColumn('deposits', 'payment_link_status');
+
+        $query = Deposit::where('booking_id', $quotation->id);
+        if ($hasDepositType) {
+            $query->where(function ($q) {
+                $q->whereIn('deposit_type', ['Quote', 'quote'])
+                  ->orWhereNull('deposit_type');
+            });
+        }
+
+        foreach ($query->get() as $deposit) {
+            $attrs = [
+                'booking_id' => $booking->id,
+                'contact_id' => $deposit->contact_id,
+                'amount' => $deposit->amount,
+                'payment_method' => $deposit->payment_method,
+                'deposit_date' => $deposit->deposit_date,
+                'note' => $deposit->note,
+            ];
+            if ($hasDepositType) {
+                $attrs['deposit_type'] = 'Booking';
+            }
+            if ($hasStatus) {
+                $attrs['status'] = $deposit->status;
+            }
+            if ($hasPaymentLinkUrl) {
+                $attrs['payment_link_url'] = $deposit->payment_link_url;
+            }
+            if ($hasStripeSessionId) {
+                $attrs['stripe_session_id'] = $deposit->stripe_session_id;
+            }
+            if ($hasPaymentLinkStatus) {
+                $attrs['payment_link_status'] = $deposit->payment_link_status;
+            }
+
+            Deposit::create($attrs);
+        }
+    }
 
     // Save Booking to Draft
 
@@ -106,6 +155,7 @@ class BookingController extends Controller
                 ]);
             }
 
+            $this->copyQuotationDepositsToBooking($quotation, $booking);
 
             $quotation->status = "APPROVED";
             $quotation->update();
@@ -135,7 +185,8 @@ class BookingController extends Controller
                 'contact_detail.hub',
                 'service',
                 'job_requests',
-                'booking_items'
+                'booking_items',
+                'deposits'
             ])->find($booking->id);
 
             return response()->json([
@@ -299,6 +350,7 @@ class BookingController extends Controller
                     }
                 }
 
+                $this->copyQuotationDepositsToBooking($quotation, $booking);
 
                 $quotation->status = "APPROVED";
                 $quotation->update();
@@ -334,7 +386,8 @@ class BookingController extends Controller
                 'contact_detail.hub',
                 'service',
                 'job_requests',
-                'booking_items'
+                'booking_items',
+                'deposits'
             ])->find($booking->id ?? $already_book->id);
 
             return response()->json([
