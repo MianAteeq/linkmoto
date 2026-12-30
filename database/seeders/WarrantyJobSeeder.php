@@ -2,13 +2,21 @@
 
 namespace Database\Seeders;
 
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\Schema;
 use Modules\Admin\Entities\WarrantyJob;
 
 class WarrantyJobSeeder extends Seeder
 {
     public function run(): void
     {
+        if (Schema::hasTable('warranty_jobs') && !Schema::hasColumn('warranty_jobs', 'heading')) {
+            Schema::table('warranty_jobs', function (Blueprint $table) {
+                $table->string('heading')->nullable()->after('name');
+            });
+        }
+
         $items = [
             // Warranty Work
             ['heading' => 'Warranty Work', 'name' => 'Manufacturer warranties'],
