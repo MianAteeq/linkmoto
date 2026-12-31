@@ -418,7 +418,8 @@ class ProviderDiscoveryController extends Controller
                     : '£ POA';
 
                 return [
-                    'id' => (string) ($product->product_no ?: $product->id),
+                    'id' => (string) $product->id,
+                    'productNo' => (string) ($product->product_no ?: $product->id),
                     'name' => $product->product_name,
                     'jobType' => $product->job_type->name ?? '',
                     'description' => $product->description ?: '',
