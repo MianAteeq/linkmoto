@@ -227,7 +227,7 @@ class DvsaMotHistoryService
             'year'                 => $year,
             'fuelType'             => $fuelType,
             'engineSize'           => $engineSize,
-            'transmissionType'     => 'Automatic', // DVSA does not provide transmission; default realistic
+            'transmissionType'     => '', // DVSA does not provide transmission
             'vin'                  => $record['vin'] ?? null,
             'checks'               => [
                 'motStatus'     => $motStatus,
@@ -243,7 +243,7 @@ class DvsaMotHistoryService
                 'fuel_type_id'         => $fuelId,
                 'color_id'             => $colorId,
                 'engine_size_id'       => $engineId,
-                'transmission_type_id' => 2, // Automatic default
+                'transmission_type_id' => null,
             ],
             'motTests'             => $motTests,
         ];
@@ -259,7 +259,7 @@ class DvsaMotHistoryService
         $color = $v->color?->color ?? '';
         $fuel = $v->fuel_type?->name ?? '';
         $engine = $v->engine_size?->eng_size ?? '';
-        $trans = $v->transmission_type?->transmission_types ?? 'Automatic';
+        $trans = $v->transmission_type?->transmission_types ?? '';
 
         $checks = app(DvlaVehicleEnquiryService::class)->cachedChecks($v->vrm);
 
@@ -336,7 +336,7 @@ class DvsaMotHistoryService
 
     public static function findOrCreateTransmission(?string $transmission): ?int
     {
-        if (empty(trim((string)$transmission))) return 2; // Default Automatic
+        if (empty(trim((string)$transmission))) return null;
         $clean = trim($transmission);
         $trans = TransmissionType::where('transmission_types', 'like', $clean)->first();
         if (!$trans) {

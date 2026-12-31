@@ -563,7 +563,7 @@ class VehicleController extends Controller
         $colour = $v->color?->color ?? '';
         $fuel = $v->fuel_type?->name ?? '';
         $engine = $v->engine_size?->eng_size ?? '';
-        $trans = $v->transmission_type?->transmission_types ?? 'Automatic';
+        $trans = $v->transmission_type?->transmission_types ?? '';
 
         $checks = $this->dvlaService->cachedChecks($v->vrm);
 
