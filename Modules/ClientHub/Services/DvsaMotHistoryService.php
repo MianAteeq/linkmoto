@@ -165,7 +165,7 @@ class DvsaMotHistoryService
         if (!empty($rawEngine)) {
             $engineCc = intval($rawEngine);
             $engineLitres = round($engineCc / 1000, 1);
-            $engineSize = $engineLitres > 0 ? "{$engineLitres} l" : "{$engineCc} cc";
+            $engineSize = $engineLitres > 0 ? number_format($engineLitres, 1) . ' L' : "{$engineCc} cc";
         }
 
         $firstUsed = $record['firstUsedDate'] ?? $record['manufactureDate'] ?? '';
@@ -258,7 +258,7 @@ class DvsaMotHistoryService
         $model = $v->vehicle_model?->name ?? '';
         $color = $v->color?->color ?? '';
         $fuel = $v->fuel_type?->name ?? '';
-        $engine = $v->engine_size?->eng_size ?? '';
+        $engine = preg_replace('/\s*l$/i', ' L', trim((string) ($v->engine_size?->eng_size ?? '')));
         $trans = $v->transmission_type?->transmission_types ?? '';
 
         $checks = app(DvlaVehicleEnquiryService::class)->cachedChecks($v->vrm);
@@ -328,8 +328,9 @@ class DvsaMotHistoryService
     public static function findOrCreateEngineSize(?string $engineSize): ?int
     {
         if (empty(trim((string)$engineSize))) return null;
+        $normalized = preg_replace('/\s*l$/i', ' L', trim($engineSize));
         $eng = EngineSize::firstOrCreate(
-            ['eng_size' => trim($engineSize)]
+            ['eng_size' => $normalized]
         );
         return $eng->id;
     }
