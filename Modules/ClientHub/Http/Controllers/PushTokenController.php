@@ -17,25 +17,34 @@ class PushTokenController extends Controller
     }
 
     /**
-     * Register or update an iOS APNs device token for the authenticated client.
+     * Register or update a push device token (iOS APNs or Android FCM) for the authenticated client.
      */
     public function register(Request $request)
     {
         $client = $this->authClient($request);
 
+        $platform = strtolower((string) $request->input('platform', 'ios'));
+        $defaultBundleId = $platform === 'android'
+            ? 'com.motonoshub'
+            : config('services.apns.bundle_id', 'com.motonos.hub');
+
         $input = [
             'device_token' => $request->input('device_token', $request->input('deviceToken')),
             'environment' => $request->input('environment', config('services.apns.default_environment', 'production')),
-            'bundle_id' => $request->input('bundle_id', $request->input('bundleId', config('services.apns.bundle_id', 'com.motonos.hub'))),
+            'bundle_id' => $request->input('bundle_id', $request->input('bundleId', $defaultBundleId)),
             'device_id' => $request->input('device_id', $request->input('deviceId')),
             'device_name' => $request->input('device_name', $request->input('deviceName')),
             'app_version' => $request->input('app_version', $request->input('appVersion')),
-            'platform' => strtolower((string) $request->input('platform', 'ios')),
+            'platform' => $platform,
         ];
 
+        $tokenRules = $platform === 'android'
+            ? ['required', 'string', 'min:20', 'max:512']
+            : ['required', 'string', 'min:32', 'max:255', 'regex:/^[A-Fa-f0-9]+$/'];
+
         $validator = Validator::make($input, [
-            'platform' => ['required', 'in:ios'],
-            'device_token' => ['required', 'string', 'min:32', 'max:255', 'regex:/^[A-Fa-f0-9]+$/'],
+            'platform' => ['required', 'in:ios,android'],
+            'device_token' => $tokenRules,
             'environment' => ['required', 'in:sandbox,production'],
             'bundle_id' => ['required', 'string', 'max:128'],
             'device_id' => ['nullable', 'string', 'max:128'],
@@ -51,11 +60,13 @@ class PushTokenController extends Controller
             ], 422);
         }
 
-        $normalizedToken = strtolower(trim((string) $input['device_token']));
+        $normalizedToken = $platform === 'ios'
+            ? strtolower(trim((string) $input['device_token']))
+            : trim((string) $input['device_token']);
 
         $record = ClientPushToken::updateOrCreate(
             [
-                'platform' => 'ios',
+                'platform' => $platform,
                 'device_token' => $normalizedToken,
             ],
             [
@@ -80,28 +91,42 @@ class PushTokenController extends Controller
     }
 
     /**
-     * Refresh or rotate an existing iOS APNs device token.
+     * Refresh or rotate an existing push device token.
      */
     public function refresh(Request $request)
     {
         $client = $this->authClient($request);
 
+        $platform = strtolower((string) $request->input('platform', 'ios'));
+        $defaultBundleId = $platform === 'android'
+            ? 'com.motonoshub'
+            : config('services.apns.bundle_id', 'com.motonos.hub');
+
         $oldToken = $request->input('old_device_token', $request->input('oldDeviceToken'));
         $newToken = $request->input('device_token', $request->input('deviceToken'));
 
         $input = [
+            'platform' => $platform,
             'old_device_token' => $oldToken,
             'device_token' => $newToken,
             'environment' => $request->input('environment', config('services.apns.default_environment', 'production')),
-            'bundle_id' => $request->input('bundle_id', $request->input('bundleId', config('services.apns.bundle_id', 'com.motonos.hub'))),
+            'bundle_id' => $request->input('bundle_id', $request->input('bundleId', $defaultBundleId)),
             'device_id' => $request->input('device_id', $request->input('deviceId')),
             'device_name' => $request->input('device_name', $request->input('deviceName')),
             'app_version' => $request->input('app_version', $request->input('appVersion')),
         ];
 
+        $tokenRules = $platform === 'android'
+            ? ['required', 'string', 'min:20', 'max:512']
+            : ['required', 'string', 'min:32', 'max:255', 'regex:/^[A-Fa-f0-9]+$/'];
+        $oldTokenRules = $platform === 'android'
+            ? ['nullable', 'string', 'min:20', 'max:512']
+            : ['nullable', 'string', 'min:32', 'max:255', 'regex:/^[A-Fa-f0-9]+$/'];
+
         $validator = Validator::make($input, [
-            'old_device_token' => ['nullable', 'string', 'min:32', 'max:255', 'regex:/^[A-Fa-f0-9]+$/'],
-            'device_token' => ['required', 'string', 'min:32', 'max:255', 'regex:/^[A-Fa-f0-9]+$/'],
+            'platform' => ['required', 'in:ios,android'],
+            'old_device_token' => $oldTokenRules,
+            'device_token' => $tokenRules,
             'environment' => ['required', 'in:sandbox,production'],
             'bundle_id' => ['required', 'string', 'max:128'],
             'device_id' => ['nullable', 'string', 'max:128'],
@@ -117,12 +142,17 @@ class PushTokenController extends Controller
             ], 422);
         }
 
-        $normalizedNew = strtolower(trim((string) $input['device_token']));
+        $normalizedNew = $platform === 'ios'
+            ? strtolower(trim((string) $input['device_token']))
+            : trim((string) $input['device_token']);
+
         if (!empty($input['old_device_token'])) {
-            $normalizedOld = strtolower(trim((string) $input['old_device_token']));
+            $normalizedOld = $platform === 'ios'
+                ? strtolower(trim((string) $input['old_device_token']))
+                : trim((string) $input['old_device_token']);
             if ($normalizedOld !== $normalizedNew) {
                 ClientPushToken::where('client_id', $client->id)
-                    ->where('platform', 'ios')
+                    ->where('platform', $platform)
                     ->where('device_token', $normalizedOld)
                     ->delete();
             }
@@ -130,7 +160,7 @@ class PushTokenController extends Controller
 
         $record = ClientPushToken::updateOrCreate(
             [
-                'platform' => 'ios',
+                'platform' => $platform,
                 'device_token' => $normalizedNew,
             ],
             [
@@ -155,15 +185,16 @@ class PushTokenController extends Controller
     }
 
     /**
-     * Unregister an iOS device token from the authenticated client account.
+     * Unregister a device token from the authenticated client account.
      */
     public function unregister(Request $request)
     {
         $client = $this->authClient($request);
 
+        $platform = strtolower((string) $request->input('platform', 'ios'));
         $deviceToken = $request->input('device_token', $request->input('deviceToken'));
         $validator = Validator::make(['device_token' => $deviceToken], [
-            'device_token' => ['required', 'string', 'max:255'],
+            'device_token' => ['required', 'string', 'max:512'],
         ]);
 
         if ($validator->fails()) {
@@ -174,9 +205,11 @@ class PushTokenController extends Controller
             ], 422);
         }
 
-        $normalized = strtolower(trim((string) $deviceToken));
+        $normalized = $platform === 'ios'
+            ? strtolower(trim((string) $deviceToken))
+            : trim((string) $deviceToken);
         $deleted = ClientPushToken::where('client_id', $client->id)
-            ->where('platform', 'ios')
+            ->where('platform', $platform)
             ->where('device_token', $normalized)
             ->delete();
 
@@ -196,12 +229,18 @@ class PushTokenController extends Controller
     {
         $client = $this->authClient($request);
 
+        $platform = strtolower((string) $request->input('platform', ''));
         $deviceToken = $request->input('device_token', $request->input('deviceToken'));
         if (!empty($deviceToken)) {
-            ClientPushToken::where('client_id', $client->id)
-                ->where('platform', 'ios')
-                ->where('device_token', strtolower(trim((string) $deviceToken)))
-                ->delete();
+            $trimmed = trim((string) $deviceToken);
+            $query = ClientPushToken::where('client_id', $client->id);
+            if ($platform === 'ios' || $platform === 'android') {
+                $query->where('platform', $platform)
+                    ->where('device_token', $platform === 'ios' ? strtolower($trimmed) : $trimmed);
+            } else {
+                $query->whereIn('device_token', [$trimmed, strtolower($trimmed)]);
+            }
+            $query->delete();
         }
 
         if (method_exists($client, 'currentAccessToken') && $client->currentAccessToken()) {

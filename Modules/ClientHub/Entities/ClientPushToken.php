@@ -33,6 +33,11 @@ class ClientPushToken extends Model
         return $query->where('platform', 'ios')->where('is_active', true);
     }
 
+    public function scopeActiveAndroid($query)
+    {
+        return $query->where('platform', 'android')->where('is_active', true);
+    }
+
     public function toApiArray(): array
     {
         return [

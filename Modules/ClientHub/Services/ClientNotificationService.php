@@ -4,6 +4,7 @@ namespace Modules\ClientHub\Services;
 
 use Illuminate\Support\Facades\DB;
 use Modules\ClientHub\Entities\ClientNotification;
+use Modules\ClientHub\Jobs\SendClientAndroidPushNotificationJob;
 use Modules\ClientHub\Jobs\SendClientIosPushNotificationJob;
 use Modules\Vender\Entities\Booking;
 use Modules\Vender\Entities\BookingTransaction;
@@ -328,6 +329,7 @@ class ClientNotificationService
         $notificationId = $notification->id;
         DB::afterCommit(function () use ($notificationId) {
             SendClientIosPushNotificationJob::dispatch($notificationId);
+            SendClientAndroidPushNotificationJob::dispatch($notificationId);
         });
 
         return $notification;
