@@ -334,6 +334,16 @@ class BookingController extends Controller
                     app(\App\Services\Commercial\HubBookingFeeService::class)->registerHubBooking($booking, $vatRate);
                 }
 
+                \Modules\Vender\Jobs\SendVendorPushNotificationJob::dispatch(
+                    (int) $booking->vender_id,
+                    'New Booking Request',
+                    'You have received a new booking request (' . $booking->booking_no . ').',
+                    [
+                        'type' => 'booking_request',
+                        'booking_id' => (string) $booking->id,
+                    ]
+                );
+
                 foreach ($resolvedJobRequests as $item) {
                     $product = !empty($item['product_id'])
                         ? \Modules\Vender\Entities\QuickProduct::with('job_types')->find($item['product_id'])
@@ -464,6 +474,16 @@ class BookingController extends Controller
                 'vehicle.vehicle_model', 'vehicle.vehicle_make', 'vehicle.engine_size', 'vehicle.transmission_type', 'vehicle.fuel_type', 'vehicle.color',
                 'contact_detail', 'service', 'job_requests', 'booking_items'
             ])->find($obj->id);
+
+            \Modules\Vender\Jobs\SendVendorPushNotificationJob::dispatch(
+                (int) $obj->vender_id,
+                'New Booking Request',
+                'You have received a new booking request (' . $obj->booking_no . ').',
+                [
+                    'type' => 'booking_request',
+                    'booking_id' => (string) $obj->id,
+                ]
+            );
 
             return response()->json([
                 'status' => true,

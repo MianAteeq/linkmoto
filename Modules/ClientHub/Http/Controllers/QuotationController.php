@@ -101,6 +101,16 @@ class QuotationController extends Controller
                     'note' => $request->input('note'),
                 ]);
 
+                \Modules\Vender\Jobs\SendVendorPushNotificationJob::dispatch(
+                    (int) $quote->vender_id,
+                    'New Quote Request',
+                    'You have received a new quote request (' . $quote->quotation_no . ').',
+                    [
+                        'type' => 'quote_request',
+                        'quotation_id' => (string) $quote->id,
+                    ]
+                );
+
                 foreach ($requests as $job) {
                     $explicitJobTypeId = $job['job_type_id'] ?? $job['service_id'] ?? null;
                     $productId = $job['product_id'] ?? null;
@@ -213,6 +223,16 @@ class QuotationController extends Controller
                 'vehicle.vehicle_model', 'vehicle.vehicle_make', 'vehicle.engine_size', 'vehicle.transmission_type', 'vehicle.fuel_type', 'vehicle.color',
                 'contact_detail', 'service', 'job_requests', 'quotation_item'
             ])->find($obj->id);
+
+            \Modules\Vender\Jobs\SendVendorPushNotificationJob::dispatch(
+                (int) $obj->vender_id,
+                'New Quote Request',
+                'You have received a new quote request (' . $obj->quotation_no . ').',
+                [
+                    'type' => 'quote_request',
+                    'quotation_id' => (string) $obj->id,
+                ]
+            );
 
             return response()->json([
                 'status' => true,
