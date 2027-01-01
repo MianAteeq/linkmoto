@@ -48,10 +48,21 @@ class BookingController extends Controller
             ->limit(100)
             ->get();
 
+        $pastJobStatuses = ['COLLECTED', 'DELIVERED', 'COMPLETED', 'VOID', 'DUE'];
+
         return response()->json([
             'status' => true,
             'quotes' => $quotes,
-            'bookings' => $bookings->filter(fn ($booking) => empty($booking->job_id) || strtoupper((string) $booking->status) === 'ARRIVED')->values(),
+            'bookings' => $bookings->filter(function ($booking) use ($pastJobStatuses) {
+                $status = strtoupper((string) $booking->status);
+                if ($status === 'ARRIVED') {
+                    return true;
+                }
+                if (in_array($status, $pastJobStatuses, true)) {
+                    return false;
+                }
+                return empty($booking->job_id) && empty($booking->job_no);
+            })->values(),
             'jobs' => $bookings->filter(fn ($booking) => !empty($booking->job_id) || !empty($booking->job_no) || strtoupper((string) $booking->status) === 'ARRIVED')->values(),
             'message' => 'Jobs overview fetched successfully.',
         ]);
