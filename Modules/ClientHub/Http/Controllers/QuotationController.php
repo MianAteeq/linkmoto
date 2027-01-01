@@ -441,12 +441,20 @@ class QuotationController extends Controller
             }
 
 
+            $defaultWorkstreamId = !empty($quotation['trading_id'])
+                ? \Modules\Vender\Entities\WorkStream::where('trading_id', $quotation['trading_id'])
+                    ->where('status', 'ACTIVE')
+                    ->where('is_default', true)
+                    ->value('id')
+                : null;
+
             $booking = Booking::create([
                 "vender_id" => $quotation['vender_id'],
                 "booking_no" => 'BK' . str_pad($latestOrder->id ?? 0 + 1, 8, "0", STR_PAD_LEFT),
                 "contact_detail_id" => $quotation['contact_detail_id'],
                 "vehicle_id" => $quotation['vehicle_id'],
                 "service_id" => $quotation['service_id'],
+                "workstream_id" => $defaultWorkstreamId ?: null,
                 "total" => $quotation['total'],
                 "sub_total" => $quotation['sub_total'],
                 "vat" => $quotation['vat'],

@@ -307,6 +307,10 @@ class BookingController extends Controller
                 $firstServiceId = collect($resolvedJobRequests)->pluck('job_type_id')->filter()->first()
                     ?? collect($jobRequests)->pluck('service_id')->filter()->first();
                 $nextBookingId = (int) Booking::max('id') + 1;
+                $defaultWorkstreamId = \Modules\Vender\Entities\WorkStream::where('trading_id', $tradingUnit->id)
+                    ->where('status', 'ACTIVE')
+                    ->where('is_default', true)
+                    ->value('id');
 
                 $booking = Booking::create([
                     'vender_id' => $tradingUnit->vender_id,
@@ -314,6 +318,7 @@ class BookingController extends Controller
                     'contact_detail_id' => $contact->id,
                     'vehicle_id' => $vehicle->id,
                     'service_id' => $firstServiceId ?: 0,
+                    'workstream_id' => $defaultWorkstreamId ?: null,
                     'is_hub' => 1,
                     'booking_no' => 'BKG-SVP' . str_pad((string) $tradingUnit->vender_id, 5, '0', STR_PAD_LEFT) . '-' . str_pad((string) $nextBookingId, 5, '0', STR_PAD_LEFT),
                     'service_type' => $request->input('service_type'),
@@ -441,6 +446,10 @@ class BookingController extends Controller
                 ]);
             }
             $latestOrder = Booking::orderBy('created_at', 'DESC')->first();
+            $defaultWorkstreamId = \Modules\Vender\Entities\WorkStream::where('trading_id', $request->trading_id)
+                ->where('status', 'ACTIVE')
+                ->where('is_default', true)
+                ->value('id');
             $obj = Booking::create([
                 "vender_id" => $vender_id,
                 "trading_id" => $request->trading_id,
@@ -448,6 +457,7 @@ class BookingController extends Controller
                 'is_hub' => 1,
                 "booking_no" => 'BKG-'."SVP".str_pad($vender_id, 5, "0", STR_PAD_LEFT)."-". str_pad($latestOrder ? $latestOrder->id + 1 : 0 + 1, 5, "0", STR_PAD_LEFT),
                 ...$request->all(),
+                "workstream_id" => $request->input('workstream_id') ?: ($defaultWorkstreamId ?: null),
             ]);
 
             $bookings = Booking::with([
