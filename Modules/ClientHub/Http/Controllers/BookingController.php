@@ -55,13 +55,7 @@ class BookingController extends Controller
             'quotes' => $quotes,
             'bookings' => $bookings->filter(function ($booking) use ($pastJobStatuses) {
                 $status = strtoupper((string) $booking->status);
-                if ($status === 'ARRIVED') {
-                    return true;
-                }
-                if (in_array($status, $pastJobStatuses, true)) {
-                    return false;
-                }
-                return empty($booking->job_id) && empty($booking->job_no);
+                return !in_array($status, $pastJobStatuses, true);
             })->values(),
             'jobs' => $bookings->filter(fn ($booking) => !empty($booking->job_id) || !empty($booking->job_no) || strtoupper((string) $booking->status) === 'ARRIVED')->values(),
             'message' => 'Jobs overview fetched successfully.',
