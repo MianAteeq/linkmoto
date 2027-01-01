@@ -47,7 +47,7 @@ return [
              *
              */
             'credentials' => [
-                'file' => "public/linkmoto-71957-firebase-adminsdk-joqqs-6bd9f11ed2.json",
+                'file' => env('FIREBASE_CREDENTIALS', base_path('public/linkmoto-71957-firebase-adminsdk-joqqs-6bd9f11ed2.json')),
 
                 /*
                  * If you want to prevent the auto discovery of credentials, set the
