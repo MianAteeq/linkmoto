@@ -184,6 +184,15 @@
                                                        @endif
                                 </div>
                             </div>
+                            <hr>
+                            <div class="row">
+                                <div class="col-sm-5">
+                                    <h6 class="mb-0">Default Workstream</h6>
+                                </div>
+                                <div class="col-sm-7 text-secondary">
+                                    {{ !empty($workstream['is_default']) ? 'Yes' : 'No' }}
+                                </div>
+                            </div>
 
 
 

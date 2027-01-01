@@ -731,6 +731,7 @@
                                                 <th>ID</th>
                                                 <th>Workstream name</th>
                                                 <th>Status</th>
+                                                <th>Default</th>
                                                 <th>Action</th>
 
                                             </tr>
@@ -754,6 +755,7 @@
 
                                                        @endif
                                                     </td>
+                                                    <td>{{ !empty($contact['is_default']) ? 'Yes' : 'No' }}</td>
 
 
 
@@ -768,6 +770,7 @@
                                                 <th>ID</th>
                                                 <th>Workstream name</th>
                                                 <th>Status</th>
+                                                <th>Default</th>
                                                 <th>Action</th>
                                             </tr>
                                         </tfoot>

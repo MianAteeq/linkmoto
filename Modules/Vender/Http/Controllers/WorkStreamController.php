@@ -53,12 +53,16 @@ class WorkStreamController extends Controller
             ],
         ]);
         $vender_id = $request->user()->vender_id == 0 ? $request->user()->id : $request->user()->vender_id;
+        $isDefault = $request->boolean('is_default');
+        if ($isDefault) {
+            WorkStream::where('trading_id', $request['id'])->update(['is_default' => false]);
+        }
         $obj=WorkStream::create([
             "vender_id" => $vender_id,
             "trading_id" => $request['id'],
             'workstream_name'=> $request['workstream_name'],
             'status'=> $request['status'],
-
+            'is_default' => $isDefault,
         ]);
 
         return  redirect()->route('vender.service.provider.trading.unit.app.setting',$request['id']);
@@ -120,12 +124,18 @@ class WorkStreamController extends Controller
             ],
         ]);
         $vender_id = $request->user()->vender_id == 0 ? $request->user()->id : $request->user()->vender_id;
+        $isDefault = $request->boolean('is_default');
+        if ($isDefault) {
+            WorkStream::where('trading_id', $request['trading_unit_id'])
+                ->where('id', '!=', $request['id'])
+                ->update(['is_default' => false]);
+        }
         $obj=WorkStream::find($request['id'])->update([
             "vender_id" => $vender_id,
             "trading_id" => $request['trading_unit_id'],
             'workstream_name'=> $request['workstream_name'],
             'status'=> $request['status'],
-
+            'is_default' => $isDefault,
         ]);
 
         return  redirect()->route('vender.service.provider.trading.unit.app.setting',$request['trading_unit_id']);

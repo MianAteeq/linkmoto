@@ -10,5 +10,9 @@ class WorkStream extends Model
     use HasFactory;
     protected $guarded = [];
 
+    protected $casts = [
+        'is_default' => 'boolean',
+    ];
+
     
 }

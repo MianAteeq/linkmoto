@@ -222,6 +222,17 @@
                                     </div>
                                 </div>
 
+                                <div class="form-group row" style="margin-bottom: 0.5rem ">
+                                    <label class="col-md-4 label-control" for="is_default">Default Workstream
+                                    </label>
+                                    <div class="col-md-8 mx-auto">
+                                        <select class="form-control" name="is_default" id="is_default">
+                                            <option value="0" @if (empty($workstream['is_default'])) selected @endif>No</option>
+                                            <option value="1" @if (!empty($workstream['is_default'])) selected @endif>Yes</option>
+                                        </select>
+                                    </div>
+                                </div>
+
 
 
                             </div>
