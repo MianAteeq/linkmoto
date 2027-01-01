@@ -210,7 +210,7 @@
                                     <label class="col-md-4 label-control" for="eventRegInput5">Status *
                                     </label>
                                     <div class="col-md-8 mx-auto">
-                                        <select class="form-control" name="status">
+                                        <select class="form-control" name="status" id="workstream_status" onchange="syncDefaultWorkstreamField()">
                                             <option value="ACTIVE" @if ($workstream['status'] == 'ACTIVE') selected @endif>Active
                                             </option>
                                             <option value="INACTIVE" @if ($workstream['status'] == 'INACTIVE') selected @endif>
@@ -230,6 +230,10 @@
                                             <option value="0" @if (empty($workstream['is_default'])) selected @endif>No</option>
                                             <option value="1" @if (!empty($workstream['is_default'])) selected @endif>Yes</option>
                                         </select>
+                                        @if ($errors->has('is_default'))
+                                            <p class="text-danger" style="padding-left: 10px;width:100%;margin-bottom: -8px;">
+                                                {{ $errors->first('is_default') }}</p>
+                                        @endif
                                     </div>
                                 </div>
 
@@ -274,6 +278,17 @@
 @endsection
 @section('script')
     <script>
+        function syncDefaultWorkstreamField() {
+            const statusVal = $('#workstream_status').val();
+            const $defaultSelect = $('#is_default');
+            if (statusVal !== 'ACTIVE') {
+                $defaultSelect.val('0').prop('disabled', true);
+            } else {
+                $defaultSelect.prop('disabled', false);
+            }
+        }
+        $(document).ready(syncDefaultWorkstreamField);
+
         function submitDetailsForm() {
             let array = ['workstream_name'];
 

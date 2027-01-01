@@ -54,6 +54,11 @@ class WorkStreamController extends Controller
         ]);
         $vender_id = $request->user()->vender_id == 0 ? $request->user()->id : $request->user()->vender_id;
         $isDefault = $request->boolean('is_default');
+        if ($isDefault && strtoupper((string) $request['status']) !== 'ACTIVE') {
+            return redirect()->back()->withInput()->withErrors([
+                'is_default' => 'Only an active workstream can be set as default.',
+            ]);
+        }
         if ($isDefault) {
             WorkStream::where('trading_id', $request['id'])->update(['is_default' => false]);
         }
@@ -125,6 +130,11 @@ class WorkStreamController extends Controller
         ]);
         $vender_id = $request->user()->vender_id == 0 ? $request->user()->id : $request->user()->vender_id;
         $isDefault = $request->boolean('is_default');
+        if ($isDefault && strtoupper((string) $request['status']) !== 'ACTIVE') {
+            return redirect()->back()->withInput()->withErrors([
+                'is_default' => 'Only an active workstream can be set as default.',
+            ]);
+        }
         if ($isDefault) {
             WorkStream::where('trading_id', $request['trading_unit_id'])
                 ->where('id', '!=', $request['id'])
